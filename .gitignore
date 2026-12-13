@@ -1,0 +1,9 @@
+# Kernel build output
+/build/
+
+# Editor configuration
+/.vscode/
+
+# Debugging artifacts
+*.log
+*.dump
