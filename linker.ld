@@ -6,9 +6,10 @@ KERNEL_PHYSICAL = 0x00100000;
 
 PHDRS
 {
-    text   PT_LOAD FLAGS(5);
-    rodata PT_LOAD FLAGS(4);
-    data   PT_LOAD FLAGS(6);
+    text    PT_LOAD FLAGS(5);
+    rodata  PT_LOAD FLAGS(4);
+    data    PT_LOAD FLAGS(6);
+    request PT_NOTE FLAGS(4);
 }
 
 SECTIONS
@@ -39,6 +40,11 @@ SECTIONS
         *(.bss .bss.*)
         *(COMMON)
     } :data
+
+    .note.sentinel 0 :
+    {
+        KEEP(*(.note.sentinel))
+    } :request
 
     /DISCARD/ :
     {
