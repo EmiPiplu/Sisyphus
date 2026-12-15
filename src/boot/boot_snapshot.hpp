@@ -20,6 +20,7 @@ namespace boot {
         TagView mappings;
         TagView memory_map;
         TagView reservations;
+        TagView framebuffer;
     };
 
     bool inspect_boot_block(

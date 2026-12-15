@@ -8,8 +8,70 @@
 #include "mappings.hpp"
 #include "memory_map.hpp"
 #include "reservations.hpp"
+#include "framebuffer.hpp"
 
 namespace boot {
+
+    static bool framebuffer_backed(
+        const BootSnapshot& snapshot,
+        const FramebufferInfo& fb
+    ) {
+        const auto* mappings = snapshot.mappings.payload;
+
+        const uint32_t count = read_u32(mappings);
+        const uint32_t stride = read_u32(mappings + 4);
+
+        uint64_t covered = 0;
+
+        while (covered < fb.size) {
+            const uint64_t physical =
+                fb.physical_base + covered;
+
+            const uint64_t virt =
+                fb.virtual_base + covered;
+
+            uint64_t advance = 0;
+
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto* entry =
+                    mappings + 8 + size_t(i) * stride;
+
+                // Framebuffer, RW/NX, UC.
+                if (read_u32(entry + 32) != 6 ||
+                    read_u32(entry + 24) != 3 ||
+                    read_u32(entry + 28) != 0) {
+                    continue;
+                }
+
+                const uint64_t start = read_u64(entry);
+                const uint64_t length = read_u64(entry + 16);
+
+                if (physical < start ||
+                    physical - start >= length) {
+                    continue;
+                }
+
+                const uint64_t offset = physical - start;
+
+                if (read_u64(entry + 8) + offset != virt) {
+                    continue;
+                }
+
+                advance = length - offset;
+                break;
+            }
+
+            if (advance == 0) {
+                return false;
+            }
+
+            covered += advance > fb.size - covered
+                ? fb.size - covered
+                : advance;
+        }
+
+        return true;
+    }
 
     bool inspect_boot_block(
         const uint8_t* bytes,
@@ -203,6 +265,29 @@ namespace boot {
                 };
 
                 seen_reservations = true;
+
+                } else if (
+                    kind == static_cast<uint32_t>(TagKind::Framebuffer)
+                    && version == 1
+                ) {
+                    if (candidate.framebuffer.payload) {
+                        return false;
+                    }
+
+                    FramebufferInfo info {};
+
+                    if (!decode_framebuffer(
+                            payload,
+                            payload_size,
+                            info
+                        )) {
+                        return false;
+                    }
+
+                    candidate.framebuffer = {
+                        payload,
+                        payload_size
+                    };
               } else {
                 if (flags & TAG_REQUIRED) {
                     serial::write("  Unsupported required tag\n");
@@ -239,6 +324,19 @@ namespace boot {
             candidate.paging.payload[28]
         )) {
             return false;
+        }
+
+        if (candidate.framebuffer.payload) {
+            FramebufferInfo fb {};
+
+            if (!decode_framebuffer(
+                    candidate.framebuffer.payload,
+                    candidate.framebuffer.length,
+                    fb
+                ) ||
+                !framebuffer_backed(candidate, fb)) {
+                return false;
+            }
         }
 
         out = candidate;

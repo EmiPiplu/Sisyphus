@@ -8,6 +8,7 @@
 #include "arch/x86_64/paging.hpp"
 #include "memory/physical.hpp"
 #include "memory/heap.hpp"
+#include "boot/framebuffer.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -563,6 +564,40 @@ void kernel_main(const void* boot_info) {
     serial::write("Heap rejection tests PASSED\n");
 
     serial::write("Kernel heap PASSED\n");
+
+    serial::write("\n=== FRAMEBUFFER ===\n");
+
+    boot::FramebufferInfo fb {};
+
+    if (boot::decode_framebuffer(
+            snapshot.framebuffer.payload,
+            snapshot.framebuffer.length,
+            fb
+        )) {
+
+        serial::write("Virtual base: ");
+        serial::hex(fb.virtual_base);
+        serial::write("\n");
+
+        serial::write("Width:  ");
+        serial::hex(fb.width);
+        serial::write("\n");
+
+        serial::write("Height: ");
+        serial::hex(fb.height);
+        serial::write("\n");
+
+        serial::write("Pitch:  ");
+        serial::hex(fb.pitch);
+        serial::write("\n");
+
+        serial::write("Framebuffer handoff PASSED\n");
+    } else {
+        serial::write(
+            "No framebuffer; continuing headless.\n"
+        );
+    }
+
 
     kernel::panic(
         "Reached the end of kernel_main",
