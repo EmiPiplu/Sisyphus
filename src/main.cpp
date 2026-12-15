@@ -10,6 +10,7 @@
 #include "memory/heap.hpp"
 #include "boot/framebuffer.hpp"
 #include "graphics/framebuffer.hpp"
+#include "boot/modules.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -655,6 +656,54 @@ void kernel_main(const void* boot_info) {
         );
     }
 
+    serial::write("\n=== INITRD ===\n");
+
+    boot::Module initrd {};
+
+    if (!boot::find_module(snapshot, 1, initrd)) {
+        kernel::panic(
+            "Required initrd missing",
+            kernel::PanicCode::Unspecified
+        );
+    }
+
+    serial::write("Physical address: ");
+    serial::hex(initrd.physical_start);
+    serial::write("\n");
+
+    serial::write("Virtual address:  ");
+    serial::hex(initrd.virtual_start);
+    serial::write("\n");
+
+    serial::write("Archive size:     ");
+    serial::hex(initrd.size);
+    serial::write("\n");
+
+    const auto* archive =
+        reinterpret_cast<const uint8_t*>(
+            initrd.virtual_start
+        );
+
+    constexpr char magic[] = "070701";
+
+    if (initrd.size < 110) {
+        kernel::panic(
+            "Truncated initrd",
+            kernel::PanicCode::Unspecified
+        );
+    }
+
+    for (size_t i = 0; i < 6; ++i) {
+        if (archive[i] != magic[i]) {
+            kernel::panic(
+                "Unsupported initrd format",
+                kernel::PanicCode::Unspecified
+            );
+        }
+    }
+
+    serial::write("CPIO newc magic accepted\n");
+    serial::write("Initrd handoff PASSED\n");
 
     kernel::panic(
         "Reached the end of kernel_main",

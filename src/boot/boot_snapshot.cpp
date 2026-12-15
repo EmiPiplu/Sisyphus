@@ -9,6 +9,8 @@
 #include "memory_map.hpp"
 #include "reservations.hpp"
 #include "framebuffer.hpp"
+#include "modules.hpp"
+
 
 namespace boot {
 
@@ -288,6 +290,19 @@ namespace boot {
                         payload,
                         payload_size
                     };
+
+              } else if (
+                    kind == static_cast<uint32_t>(TagKind::Modules)
+                    && version == 1
+                ) {
+                    if (candidate.modules.payload) {
+                        return false;
+                    }
+
+                    candidate.modules = {
+                        payload,
+                        payload_size
+                    };
               } else {
                 if (flags & TAG_REQUIRED) {
                     serial::write("  Unsupported required tag\n");
@@ -337,6 +352,10 @@ namespace boot {
                 !framebuffer_backed(candidate, fb)) {
                 return false;
             }
+        }
+
+        if (!inspect_modules(candidate)) {
+            return false;
         }
 
         out = candidate;

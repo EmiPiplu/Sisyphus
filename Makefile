@@ -28,9 +28,13 @@ OBJECTS := $(patsubst src/%.cpp,build/%.o,$(CPP_SOURCES)) \
 
 KERNEL := build/kernel.elf
 
+INITRD := build/initrd.img
+
+INITRD_FILES := $(shell find initrd -type f)
+
 .PHONY: all install clean
 
-all: $(KERNEL)
+all: $(KERNEL) $(INITRD)
 
 build/%.o: src/%.cpp
 	mkdir -p $(dir $@)
@@ -40,18 +44,25 @@ build/%.o: src/%.S
 	mkdir -p $(dir $@)
 	$(CXX) $(ASFLAGS) -MMD -MP -c $< -o $@
 
+$(INITRD): $(INITRD_FILES) Makefile
+	mkdir -p build
+	cd initrd && find . -print0 | cpio --null -o -H newc > ../$(INITRD)
+
 $(KERNEL): $(OBJECTS) linker.ld Makefile
 	$(LD) -static \
 		-z max-page-size=0x1000 \
 		-T linker.ld \
 		-o $@ $(OBJECTS)
 
-install: $(KERNEL)
+install: $(KERNEL) $(INITRD)
 	mkdir -p ../Sentinel/disk
 	cp $(KERNEL) ../Sentinel/disk/kernel.elf
+	cp $(INITRD) ../Sentinel/disk/initrd.img
 
 clean:
 	rm -rf build
 	rm -f ../Sentinel/disk/kernel.elf
+	rm -f ../Sentinel/disk/initrd.img
+    
 
 -include $(OBJECTS:.o=.d)

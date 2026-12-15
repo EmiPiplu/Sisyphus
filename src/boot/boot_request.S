@@ -15,7 +15,7 @@
 .short 0          /* Minimum minor */
 .long 1           /* x86-64, four-level paging */
 
-.quad 0           /* Required tags */
+.quad (1 << 8)           /* Required tags */
 .quad 0           /* Required features */
 .quad (1 << 7)    /* Optional framebuffer */
 
