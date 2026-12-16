@@ -13,6 +13,7 @@
 #include "boot/modules.hpp"
 #include "fs/initrd.hpp"
 #include "graphics/font.hpp"
+#include "graphics/console.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -739,15 +740,31 @@ void kernel_main(const void* boot_info) {
 
     serial::write("Font initialisation PASSED\n");
 
-    if (graphics::available() &&
-        graphics::font::available()) {
+    if (graphics::available()) {
+        if (!graphics::console::init()) {
+            serial::write(
+                "Framebuffer console initialisation failed.\n"
+            );
+        } else {
+            serial::write(
+                "Framebuffer console initialised.\n"
+            );
 
-        constexpr graphics::Color background {
+            serial::write("Columns: ");
+            serial::hex(graphics::console::columns());
+            serial::write("\n");
+
+            serial::write("Rows: ");
+            serial::hex(graphics::console::rows());
+            serial::write("\n");
+        }
+    }
+
+    if (graphics::console::available()) {
+        using namespace graphics::console;
+
+        constexpr graphics::Color bg {
             16, 18, 28
-        };
-
-        constexpr graphics::Color white {
-            235, 235, 235
         };
 
         constexpr graphics::Color green {
@@ -762,70 +779,36 @@ void kernel_main(const void* boot_info) {
             255, 210, 100
         };
 
-        graphics::clear(background);
+        write("Sisyphus Kernel\n");
+        write("---------------\n\n");
 
-        graphics::font::draw_text(
-            32, 32,
-            "Sisyphus",
-            white,
-            background
-        );
+        set_colors(green, bg);
+        write("[ OK ]");
 
-        graphics::fill_rect(
-            32, 56,
-            384, 2,
-            blue
-        );
+        reset_colors();
+        write(" Framebuffer console initialised\n");
 
-        graphics::font::draw_text(
-            32, 80,
-            "[ OK ] Framebuffer initialised",
-            green,
-            background
-        );
+        set_colors(blue, bg);
+        write("[DEBUG]");
 
-        graphics::font::draw_text(
-            32, 96,
-            "[ OK ] Initial RAM filesystem mounted",
-            green,
-            background
-        );
+        reset_colors();
+        write(" Bitmap font renderer online\n");
 
-        graphics::font::draw_text(
-            32, 112,
-            "[ OK ] PSF bitmap font loaded",
-            green,
-            background
-        );
+        set_colors(yellow, bg);
+        write("[WARN]");
 
-        graphics::font::draw_text(
-            32, 144,
-            "Hello, world.",
-            white,
-            background
-        );
+        reset_colors();
+        write(" We appear to be implementing libc\n");
 
-        graphics::font::draw_text(
-            32, 176,
-            "Who needs libc anyway?",
-            yellow,
-            background
-        );
+        write("\nHello, world!\n");
 
-        for (uint32_t i = 0; i < 95; ++i) {
-            const uint32_t column = i % 32;
-            const uint32_t row = i / 32;
+        write("\nTab test:\n");
+        write("A\tB\tC\tD\n");
 
-            graphics::font::draw_char(
-                32 + column * 8,
-                224 + row * 16,
-                static_cast<char>(32 + i),
-                white,
-                background
-            );
-        }
+        write("\nBackspace test: ABC\bD\n");
 
-        serial::write("Font rendering complete.\n");
+        write("Carriage return test: XXXX");
+        write("\rCarriage return test: PASS\n");
     }
 
     kernel::panic(

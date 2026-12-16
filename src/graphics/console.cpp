@@ -1,0 +1,338 @@
+#include "console.hpp"
+#include "font.hpp"
+
+#include "../memory/heap.hpp"
+#include "../lib/memory.hpp"
+
+#include <stddef.h>
+
+// Non-allocating placement array new.
+inline void* operator new[](
+    size_t,
+    void* address
+) noexcept {
+    return address;
+}
+
+namespace graphics::console {
+
+    struct Cell {
+        char character;
+        Color foreground;
+        Color background;
+    };
+
+    static_assert(sizeof(Cell) == 7);
+
+    static constexpr Color DEFAULT_FG {
+        235, 235, 235
+    };
+
+    static constexpr Color DEFAULT_BG {
+        16, 18, 28
+    };
+
+    static Color foreground = DEFAULT_FG;
+    static Color background = DEFAULT_BG;
+
+    static Cell* cells = nullptr;
+
+    static uint32_t column_count = 0;
+    static uint32_t row_count = 0;
+
+    static uint32_t cell_width = 0;
+    static uint32_t cell_height = 0;
+
+    static uint32_t column = 0;
+    static uint32_t row = 0;
+
+    static bool wrap_pending = false;
+
+    bool available() {
+        return cells != nullptr;
+    }
+
+    uint32_t columns() {
+        return column_count;
+    }
+
+    uint32_t rows() {
+        return row_count;
+    }
+
+    uint32_t cursor_x() {
+        return column;
+    }
+
+    uint32_t cursor_y() {
+        return row;
+    }
+
+    static Cell& cell_at(uint32_t x, uint32_t y) {
+        return cells[size_t(y) * column_count + x];
+    }
+
+    static Cell blank() {
+        return {
+            ' ',
+            foreground,
+            background
+        };
+    }
+
+    static void render_cell(uint32_t x, uint32_t y) {
+        const Cell& cell = cell_at(x, y);
+
+        if (cell.character == ' ') {
+            graphics::fill_rect(
+                x * cell_width,
+                y * cell_height,
+                cell_width,
+                cell_height,
+                cell.background
+            );
+        } else {
+            font::draw_char(
+                x * cell_width,
+                y * cell_height,
+                cell.character,
+                cell.foreground,
+                cell.background
+            );
+        }
+    }
+
+    bool init() {
+        if (available() ||
+            !graphics::available() ||
+            !font::available()) {
+            return false;
+        }
+
+        const uint32_t cw = font::width();
+        const uint32_t ch = font::height();
+
+        if (!cw || !ch) {
+            return false;
+        }
+
+        const uint32_t cols =
+            graphics::width() / cw;
+
+        const uint32_t lines =
+            graphics::height() / ch;
+
+        if (!cols || !lines ||
+            size_t(lines) > SIZE_MAX / sizeof(Cell) / cols) {
+            return false;
+        }
+
+        const size_t count =
+            size_t(cols) * lines;
+
+        void* storage =
+            memory::heap::allocate(
+                count * sizeof(Cell)
+            );
+
+        if (!storage) {
+            return false;
+        }
+
+        cells = new (storage) Cell[count];
+
+        cell_width = cw;
+        cell_height = ch;
+
+        column_count = cols;
+        row_count = lines;
+
+        clear();
+
+        return true;
+    }
+
+    void set_colors(
+        Color fg,
+        Color bg
+    ) {
+        foreground = fg;
+        background = bg;
+    }
+
+    void reset_colors() {
+        set_colors(DEFAULT_FG, DEFAULT_BG);
+    }
+
+    bool set_cursor(uint32_t x, uint32_t y) {
+        if (!available() ||
+            x >= column_count ||
+            y >= row_count) {
+            return false;
+        }
+
+        column = x;
+        row = y;
+
+        wrap_pending = false;
+
+        return true;
+    }
+
+    void clear() {
+        if (!available()) {
+            return;
+        }
+
+        const size_t count =
+            size_t(column_count) * row_count;
+
+        for (size_t i = 0; i < count; ++i) {
+            cells[i] = blank();
+        }
+
+        graphics::clear(background);
+
+        column = 0;
+        row = 0;
+
+        wrap_pending = false;
+    }
+
+    static void scroll() {
+        const size_t moved =
+            size_t(row_count - 1) * column_count;
+
+        memmove(
+            cells,
+            cells + column_count,
+            moved * sizeof(Cell)
+        );
+
+        for (uint32_t x = 0;
+            x < column_count;
+            ++x) {
+            cell_at(x, row_count - 1) = blank();
+        }
+
+        for (uint32_t y = 0;
+            y < row_count - 1;
+            ++y) {
+            for (uint32_t x = 0;
+                x < column_count;
+                ++x) {
+                render_cell(x, y);
+            }
+        }
+
+        graphics::fill_rect(
+            0,
+            (row_count - 1) * cell_height,
+            graphics::width(),
+            graphics::height()
+                - (row_count - 1) * cell_height,
+            background
+        );
+    }
+
+    static void newline() {
+        column = 0;
+
+        wrap_pending = false;
+
+        if (row + 1 < row_count) {
+            ++row;
+        } else {
+            scroll();
+        }
+    }
+
+    static void printable(char character) {
+        if (wrap_pending) {
+            newline();
+        }
+
+        cell_at(column, row) = {
+            character,
+            foreground,
+            background
+        };
+
+        render_cell(column, row);
+
+        if (column + 1 == column_count) {
+            wrap_pending = true;
+        } else {
+            ++column;
+        }
+    }
+
+    void put_char(char character) {
+        if (!available()) {
+            return;
+        }
+
+        switch (character) {
+            case '\n':
+                newline();
+                return;
+
+            case '\r':
+                column = 0;
+                wrap_pending = false;
+                return;
+
+            case '\b':
+                if (wrap_pending) {
+                    wrap_pending = false;
+                } else if (column != 0) {
+                    --column;
+                } else {
+                    return;
+                }
+
+                cell_at(column, row) = blank();
+
+                render_cell(column, row);
+
+                return;
+
+            case '\t': {
+                if (wrap_pending) {
+                    newline();
+                }
+
+                const uint32_t spaces =
+                    4 - (column % 4);
+
+                for (uint32_t i = 0;
+                    i < spaces;
+                    ++i) {
+                    printable(' ');
+                }
+
+                return;
+            }
+
+            default:
+                if (static_cast<uint8_t>(character) >= 32
+                    && character != 127) {
+                    printable(character);
+                }
+
+                return;
+        }
+    }
+
+    void write(const char* text) {
+        if (!text) {
+            return;
+        }
+
+        while (*text) {
+            put_char(*text++);
+        }
+    }
+
+
+}
