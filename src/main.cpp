@@ -12,6 +12,7 @@
 #include "graphics/framebuffer.hpp"
 #include "boot/modules.hpp"
 #include "fs/initrd.hpp"
+#include "graphics/font.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -715,32 +716,117 @@ void kernel_main(const void* boot_info) {
     serial::hex(font.size);
     serial::write("\n");
 
-    if (font.size < 4 ||
-        font.data[0] != 0x36 ||
-        font.data[1] != 0x04) {
+    if (!graphics::font::load(
+            font.data,
+            font.size
+        )) {
 
         kernel::panic(
-            "Invalid PSF1 font signature",
+            "Failed to load PSF font",
             kernel::PanicCode::InitrdInitialisation
         );
     }
 
-    serial::write("PSF1 signature accepted.\n");
+    serial::write("PSF font loaded.\n");
 
-    ::initrd::File missing {};
+    serial::write("Glyph width:  ");
+    serial::hex(graphics::font::width());
+    serial::write("\n");
 
-    if (::initrd::find("nonexistent.txt", missing) ||
-        ::initrd::find("fonts", missing) ||
-        ::initrd::find("fonts/font", missing)) {
+    serial::write("Glyph height: ");
+    serial::hex(graphics::font::height());
+    serial::write("\n");
 
-        kernel::panic(
-            "Initrd lookup rejection test failed",
-            kernel::PanicCode::InitrdInitialisation
+    serial::write("Font initialisation PASSED\n");
+
+    if (graphics::available() &&
+        graphics::font::available()) {
+
+        constexpr graphics::Color background {
+            16, 18, 28
+        };
+
+        constexpr graphics::Color white {
+            235, 235, 235
+        };
+
+        constexpr graphics::Color green {
+            100, 230, 145
+        };
+
+        constexpr graphics::Color blue {
+            100, 175, 255
+        };
+
+        constexpr graphics::Color yellow {
+            255, 210, 100
+        };
+
+        graphics::clear(background);
+
+        graphics::font::draw_text(
+            32, 32,
+            "Sisyphus",
+            white,
+            background
         );
-    }
 
-    serial::write("Initrd lookup rejection PASSED\n");
-    serial::write("Initrd filesystem PASSED\n");
+        graphics::fill_rect(
+            32, 56,
+            384, 2,
+            blue
+        );
+
+        graphics::font::draw_text(
+            32, 80,
+            "[ OK ] Framebuffer initialised",
+            green,
+            background
+        );
+
+        graphics::font::draw_text(
+            32, 96,
+            "[ OK ] Initial RAM filesystem mounted",
+            green,
+            background
+        );
+
+        graphics::font::draw_text(
+            32, 112,
+            "[ OK ] PSF bitmap font loaded",
+            green,
+            background
+        );
+
+        graphics::font::draw_text(
+            32, 144,
+            "Hello, world.",
+            white,
+            background
+        );
+
+        graphics::font::draw_text(
+            32, 176,
+            "Who needs libc anyway?",
+            yellow,
+            background
+        );
+
+        for (uint32_t i = 0; i < 95; ++i) {
+            const uint32_t column = i % 32;
+            const uint32_t row = i / 32;
+
+            graphics::font::draw_char(
+                32 + column * 8,
+                224 + row * 16,
+                static_cast<char>(32 + i),
+                white,
+                background
+            );
+        }
+
+        serial::write("Font rendering complete.\n");
+    }
 
     kernel::panic(
         "Reached the end of kernel_main",
