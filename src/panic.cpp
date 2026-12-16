@@ -2,6 +2,8 @@
 
 #include "arch/x86_64/serial.hpp"
 #include "arch/x86_64/exception_dump.hpp"
+#include "arch/x86_64/registers.hpp"
+#include "graphics/panic_screen.hpp"
 
 namespace kernel {
 
@@ -36,6 +38,12 @@ namespace kernel {
             halt_forever();
         }
 
+        const graphics::panic_screen::ControlState control {
+            x86_64::read_cr0(),
+            x86_64::read_cr3(),
+            x86_64::read_cr4()
+        };
+
         serial::write("\n");
         serial::write("========================================\n");
         serial::write("              KERNEL PANIC              \n");
@@ -67,7 +75,34 @@ namespace kernel {
             x86_64::dump_exception(*frame);
         }
 
+        serial::write("\nLive control registers:\n");
+
+        serial::write("  CR0: ");
+        serial::hex(control.cr0);
+        serial::write("\n");
+
+        serial::write("  CR3: ");
+        serial::hex(control.cr3);
+        serial::write("\n");
+
+        serial::write("  CR4: ");
+        serial::hex(control.cr4);
+        serial::write("\n");
+
         serial::write("\nSystem halted.\n");
+
+        // Attempt graphical rendering only after emitting
+        // the complete serial diagnostic report.
+
+        graphics::panic_screen::render(
+            message,
+            code,
+            frame,
+            file,
+            line,
+            function,
+            control
+        );
 
         halt_forever();
     }

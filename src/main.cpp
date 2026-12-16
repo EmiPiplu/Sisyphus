@@ -5,6 +5,7 @@
 #include "init.hpp"
 #include "log.hpp"
 #include "tests/selftest.hpp"
+#include "panic.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -29,6 +30,24 @@ void kernel_main(const void* boot_info) {
 
     KLog(LogLevel::Ok, "Kernel initialisation complete");
     KLog(LogLevel::Info, "Welcome to Sisyphus.");
+
+    if constexpr (
+        config::PANIC_DEMO ==
+        config::PanicDemo::Manual
+    ) {
+        kernel::panic(
+            "The summit is not what we expected."
+        );
+    } else if constexpr (
+        config::PANIC_DEMO ==
+        config::PanicDemo::InvalidOpcode
+    ) {
+        asm volatile("ud2" ::: "memory");
+    }
+    
     KLog(LogLevel::Debug, "Entering bootstrap idle loop");
+
+    
+
     x86_64::idle();
 }
