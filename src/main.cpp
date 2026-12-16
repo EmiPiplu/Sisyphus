@@ -11,6 +11,7 @@
 #include "boot/framebuffer.hpp"
 #include "graphics/framebuffer.hpp"
 #include "boot/modules.hpp"
+#include "fs/initrd.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -684,26 +685,62 @@ void kernel_main(const void* boot_info) {
             initrd.virtual_start
         );
 
-    constexpr char magic[] = "070701";
-
-    if (initrd.size < 110) {
+    if (!::initrd::mount(archive, initrd.size)) {
         kernel::panic(
-            "Truncated initrd",
-            kernel::PanicCode::Unspecified
+            "Failed to mount initrd",
+            kernel::PanicCode::InitrdInitialisation
         );
     }
 
-    for (size_t i = 0; i < 6; ++i) {
-        if (archive[i] != magic[i]) {
-            kernel::panic(
-                "Unsupported initrd format",
-                kernel::PanicCode::Unspecified
-            );
-        }
+    serial::write("Initrd mounted successfully.\n");
+
+    ::initrd::File font {};
+
+    if (!::initrd::find("fonts/font.psf", font)) {
+        kernel::panic(
+            "Font missing from initrd",
+            kernel::PanicCode::InitrdInitialisation
+        );
     }
 
-    serial::write("CPIO newc magic accepted\n");
-    serial::write("Initrd handoff PASSED\n");
+    serial::write("Found fonts/font.psf\n");
+
+    serial::write("Font address: ");
+    serial::hex(
+        reinterpret_cast<uintptr_t>(font.data)
+    );
+    serial::write("\n");
+
+    serial::write("Font size: ");
+    serial::hex(font.size);
+    serial::write("\n");
+
+    if (font.size < 4 ||
+        font.data[0] != 0x36 ||
+        font.data[1] != 0x04) {
+
+        kernel::panic(
+            "Invalid PSF1 font signature",
+            kernel::PanicCode::InitrdInitialisation
+        );
+    }
+
+    serial::write("PSF1 signature accepted.\n");
+
+    ::initrd::File missing {};
+
+    if (::initrd::find("nonexistent.txt", missing) ||
+        ::initrd::find("fonts", missing) ||
+        ::initrd::find("fonts/font", missing)) {
+
+        kernel::panic(
+            "Initrd lookup rejection test failed",
+            kernel::PanicCode::InitrdInitialisation
+        );
+    }
+
+    serial::write("Initrd lookup rejection PASSED\n");
+    serial::write("Initrd filesystem PASSED\n");
 
     kernel::panic(
         "Reached the end of kernel_main",

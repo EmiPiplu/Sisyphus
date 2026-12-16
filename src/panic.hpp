@@ -19,6 +19,7 @@ namespace kernel {
         PagingInitialisation         = 0x00000007,
         PhysicalMemoryInitialisation = 0x00000008,
         HeapInitialisation           = 0x00000009,
+        InitrdInitialisation         = 0x0000000A,
     };
 
     [[noreturn]]
