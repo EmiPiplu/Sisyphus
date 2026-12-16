@@ -14,10 +14,25 @@
 #include "fs/initrd.hpp"
 #include "graphics/font.hpp"
 #include "graphics/console.hpp"
+#include "lib/printf.hpp"
+#include "log.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
     serial::init();
+
+    using kernel::KLog;
+    using kernel::LogLevel;
+
+    KLog(LogLevel::Info, "Starting Sisyphus");
+
+    KLog(
+        LogLevel::Debug,
+        "Boot block at %p",
+        const_cast<void*>(
+            static_cast<const void*>(boot_info)
+        )
+    );
 
     serial::write("\n=== SISYPHUS ===\n");
     serial::write("Kernel entry reached!\n");
@@ -760,56 +775,61 @@ void kernel_main(const void* boot_info) {
         }
     }
 
-    if (graphics::console::available()) {
-        using namespace graphics::console;
+    KLog(LogLevel::Ok, "Framebuffer console online");
 
-        constexpr graphics::Color bg {
-            16, 18, 28
-        };
+    KLog(
+        LogLevel::Info,
+        "Resolution: %ux%u",
+        graphics::width(),
+        graphics::height()
+    );
 
-        constexpr graphics::Color green {
-            100, 230, 145
-        };
+    KLog(
+        LogLevel::Debug,
+        "Console dimensions: %ux%u",
+        graphics::console::columns(),
+        graphics::console::rows()
+    );
 
-        constexpr graphics::Color blue {
-            100, 175, 255
-        };
+    KLog(
+        LogLevel::Debug,
+        "Mapped heap: %zu KiB",
+        memory::heap::mapped_bytes() / 1024
+    );
 
-        constexpr graphics::Color yellow {
-            255, 210, 100
-        };
+    KLog(
+        LogLevel::Warn,
+        "SMP support is not yet implemented"
+    );
 
-        write("Sisyphus Kernel\n");
-        write("---------------\n\n");
+    KLog(
+        LogLevel::Error,
+        "This is a test error message"
+    );
 
-        set_colors(green, bg);
-        write("[ OK ]");
+    KLog(
+        LogLevel::Fatal,
+        "This is a test fatal message"
+    );
 
-        reset_colors();
-        write(" Framebuffer console initialised\n");
+    KLog(
+        LogLevel::Ok,
+        "KLog severity test complete"
+    );
 
-        set_colors(blue, bg);
-        write("[DEBUG]");
+    kernel::set_log_level(LogLevel::Warn);
 
-        reset_colors();
-        write(" Bitmap font renderer online\n");
+    KLog(LogLevel::Debug, "You should not see this");
+    KLog(LogLevel::Info,  "Or this");
+    KLog(LogLevel::Ok,    "Or this");
 
-        set_colors(yellow, bg);
-        write("[WARN]");
+    KLog(LogLevel::Warn,  "Warning remains visible");
+    KLog(LogLevel::Error, "Error remains visible");
+    KLog(LogLevel::Fatal, "Fatal remains visible");
 
-        reset_colors();
-        write(" We appear to be implementing libc\n");
+    kernel::set_log_level(LogLevel::Debug);
 
-        write("\nHello, world!\n");
-
-        write("\nTab test:\n");
-        write("A\tB\tC\tD\n");
-
-        write("\nBackspace test: ABC\bD\n");
-
-        write("Carriage return test: XXXX");
-        write("\rCarriage return test: PASS\n");
-    }
+    KLog(LogLevel::Ok, "Log filtering test complete");
 
     kernel::panic(
         "Reached the end of kernel_main",

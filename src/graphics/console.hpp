@@ -15,6 +15,9 @@ namespace graphics::console {
     uint32_t cursor_x();
     uint32_t cursor_y();
 
+    Color foreground_color();
+    Color background_color();
+
     bool set_cursor(
         uint32_t x,
         uint32_t y

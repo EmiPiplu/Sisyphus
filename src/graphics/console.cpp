@@ -16,6 +16,8 @@ inline void* operator new[](
 
 namespace graphics::console {
 
+    
+
     struct Cell {
         char character;
         Color foreground;
@@ -29,7 +31,7 @@ namespace graphics::console {
     };
 
     static constexpr Color DEFAULT_BG {
-        16, 18, 28
+        0, 0, 0
     };
 
     static Color foreground = DEFAULT_FG;
@@ -66,6 +68,14 @@ namespace graphics::console {
 
     uint32_t cursor_y() {
         return row;
+    }
+
+    Color foreground_color() {
+        return foreground;
+    }
+
+    Color background_color() {
+        return background;
     }
 
     static Cell& cell_at(uint32_t x, uint32_t y) {
