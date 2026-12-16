@@ -1,0 +1,144 @@
+#include "init.hpp"
+#include "config.hpp"
+#include "tests/selftest.hpp"
+#include "arch/x86_64/gdt.hpp"
+#include "arch/x86_64/idt.hpp"
+#include "arch/x86_64/tss.hpp"
+#include "arch/x86_64/paging.hpp"
+#include "boot/boot_snapshot.hpp"
+#include "boot/framebuffer.hpp"
+#include "boot/modules.hpp"
+#include "memory/physical.hpp"
+#include "memory/heap.hpp"
+#include "fs/initrd.hpp"
+#include "graphics/framebuffer.hpp"
+#include "graphics/font.hpp"
+#include "graphics/console.hpp"
+#include "panic.hpp"
+#include "log.hpp"
+
+namespace kernel::init {
+
+void cpu() {
+    x86_64::gdt::init();
+    if (!x86_64::gdt::verify()) {
+        panic("Failed to initialise the GDT", PanicCode::GdtInitialisation);
+    }
+    KLog(LogLevel::Ok, "GDT initialised");
+
+    x86_64::idt::init();
+    if (!x86_64::idt::verify()) {
+        panic("Failed to initialise the IDT", PanicCode::IdtInitialisation);
+    }
+    KLog(LogLevel::Ok, "IDT initialised");
+
+    x86_64::tss::init();
+    if (!x86_64::tss::verify()) {
+        panic("Failed to initialise the TSS", PanicCode::TssInitialisation);
+    }
+    x86_64::idt::enable_emergency_stacks();
+    KLog(LogLevel::Ok, "TSS initialised; emergency stacks enabled");
+}
+
+void boot_block(const void* info, boot::BootSnapshot& snapshot) {
+    constexpr size_t BOOT_BLOCK_CAPACITY = 1024 * 1024;
+    if (!boot::inspect_boot_block(static_cast<const uint8_t*>(info),
+                                 BOOT_BLOCK_CAPACITY, snapshot)) {
+        panic("Boot protocol validation failed", PanicCode::InvalidBootProtocol);
+    }
+    KLog(LogLevel::Ok, "Boot block validated (%zu bytes)", snapshot.total_size);
+}
+
+void memory(const boot::BootSnapshot& snapshot) {
+    if (!x86_64::paging::retire_lower_half()) {
+        panic("Failed to retire lower-half mappings", PanicCode::PagingInitialisation);
+    }
+    KLog(LogLevel::Ok, "Lower-half mappings retired");
+
+    if (!::memory::physical::init(snapshot)) {
+        panic("Physical allocator initialisation failed",
+              PanicCode::PhysicalMemoryInitialisation);
+    }
+    KLog(LogLevel::Ok, "Physical allocator initialised (%llu KiB free)",
+         static_cast<unsigned long long>(::memory::physical::free_pages() * 4));
+
+    if constexpr (config::RUN_SELF_TESTS) {
+        selftest::physical(snapshot);
+        selftest::paging(snapshot);
+    }
+
+    if (!::memory::heap::init()) {
+        panic("Heap initialisation failed", PanicCode::HeapInitialisation);
+    }
+    KLog(LogLevel::Ok, "Kernel heap initialised (%zu KiB)",
+         ::memory::heap::mapped_bytes() / 1024);
+
+    // This suite expects a fresh heap, before the console consumes it.
+    if constexpr (config::RUN_SELF_TESTS) {
+        selftest::heap();
+    }
+}
+
+void resources(const boot::BootSnapshot& snapshot) {
+    boot::Module module {};
+    if (!boot::find_module(snapshot, 1, module)) {
+        panic("Required initrd missing", PanicCode::InitrdInitialisation);
+    }
+    KLog(LogLevel::Debug, "Initrd: physical=%016llx virtual=%016llx size=%llu",
+         static_cast<unsigned long long>(module.physical_start),
+         static_cast<unsigned long long>(module.virtual_start),
+         static_cast<unsigned long long>(module.size));
+
+    if (!::initrd::mount(reinterpret_cast<const void*>(module.virtual_start),
+                         module.size)) {
+        panic("Failed to mount initrd", PanicCode::InitrdInitialisation);
+    }
+    KLog(LogLevel::Ok, "Initrd mounted");
+
+    ::initrd::File font {};
+    if (!::initrd::find("fonts/font.psf", font)) {
+        panic("Font missing from initrd", PanicCode::InitrdInitialisation);
+    }
+    KLog(LogLevel::Debug, "Font at %p (%zu bytes)",
+         const_cast<void*>(static_cast<const void*>(font.data)), font.size);
+    if (!graphics::font::load(font.data, font.size)) {
+        panic("Failed to load PSF font", PanicCode::InitrdInitialisation);
+    }
+    KLog(LogLevel::Ok, "PSF font loaded (%ux%u)",
+         graphics::font::width(), graphics::font::height());
+
+    if constexpr (config::RUN_SELF_TESTS) {
+        selftest::initrd();
+    }
+}
+
+void display(const boot::BootSnapshot& snapshot) {
+    if (!snapshot.framebuffer.payload) {
+        KLog(LogLevel::Warn, "No framebuffer; continuing headless");
+        return;
+    }
+
+    boot::FramebufferInfo fb {};
+    if (!boot::decode_framebuffer(snapshot.framebuffer.payload,
+                                  snapshot.framebuffer.length, fb) ||
+        !graphics::init(fb)) {
+        panic("Framebuffer initialisation failed", PanicCode::Unspecified);
+    }
+    KLog(LogLevel::Ok, "Framebuffer initialised (%ux%u, pitch %u)",
+         fb.width, fb.height, fb.pitch);
+    KLog(LogLevel::Debug, "Framebuffer virtual base: %016llx",
+         static_cast<unsigned long long>(fb.virtual_base));
+
+    if constexpr (config::RUN_GRAPHICS_DEMO) {
+        selftest::graphics_demo();
+    }
+
+    if (!graphics::console::init()) {
+        KLog(LogLevel::Warn, "Console unavailable; continuing serial-only");
+        return;
+    }
+    KLog(LogLevel::Ok, "Framebuffer console online (%ux%u cells)",
+         graphics::console::columns(), graphics::console::rows());
+}
+
+}

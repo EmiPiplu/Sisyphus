@@ -1,0 +1,13 @@
+#pragma once
+
+namespace boot {
+    struct BootSnapshot;
+}
+
+namespace kernel::init {
+    void cpu();
+    void boot_block(const void* info, boot::BootSnapshot& snapshot);
+    void memory(const boot::BootSnapshot& snapshot);
+    void resources(const boot::BootSnapshot& snapshot);
+    void display(const boot::BootSnapshot& snapshot);
+}
