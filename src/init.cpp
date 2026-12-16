@@ -16,6 +16,7 @@
 #include "graphics/console.hpp"
 #include "panic.hpp"
 #include "log.hpp"
+#include "arch/x86_64/interrupts.hpp"
 
 namespace kernel::init {
 
@@ -38,6 +39,18 @@ void cpu() {
     }
     x86_64::idt::enable_emergency_stacks();
     KLog(LogLevel::Ok, "TSS initialised; emergency stacks enabled");
+
+    if (!x86_64::interrupts::self_test()) {
+        kernel::panic(
+            "Interrupt dispatch self-test failed", PanicCode::IdtInitialisation
+        );
+    }
+
+    kernel::KLog(
+        kernel::LogLevel::Ok,
+        "Interrupt dispatch self-test PASSED"
+    );
+
 }
 
 void boot_block(const void* info, boot::BootSnapshot& snapshot) {

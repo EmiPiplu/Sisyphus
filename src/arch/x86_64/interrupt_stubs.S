@@ -48,17 +48,46 @@
         movq %cr2, %rax
         pushq %rax
 
+        # Preserve the original interrupt frame address.
+        movq %rsp, %r12
+
+        # Pass the interrupt frame to C++.
         movq %rsp, %rdi
+
+        # Satisfy the System V ABI stack alignment.
         andq $-16, %rsp
 
-        call sisyphus_exception_handler
+        call sisyphus_interrupt_dispatch
 
-    1:
-        cli
-        hlt
-        jmp 1b
+        # Restore the original stack pointer.
+        movq %r12, %rsp
 
-    .purgem ISR
+        # Discard the saved CR2 value.
+        addq $8, %rsp
+
+        # Restore the interrupted general-purpose registers.
+        popq %r15
+        popq %r14
+        popq %r13
+        popq %r12
+        popq %r11
+        popq %r10
+        popq %r9
+        popq %r8
+
+        popq %rdi
+        popq %rsi
+        popq %rbp
+        popq %rbx
+        popq %rdx
+        popq %rcx
+        popq %rax
+
+        # Discard the vector and error code.
+        addq $16, %rsp
+
+        # Resume interrupted execution.
+        iretq
     .popsection
 
     .pushsection .rodata

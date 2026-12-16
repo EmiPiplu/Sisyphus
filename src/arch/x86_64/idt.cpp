@@ -6,6 +6,7 @@
 #include "serial.hpp"
 #include "exceptions.hpp"
 
+
 namespace x86_64::idt {
 
     struct Gate {
