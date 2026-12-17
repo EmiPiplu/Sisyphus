@@ -9,38 +9,49 @@ void sisyphus_exception_handler(
 
 namespace x86_64::interrupts {
 
-    static Handler handlers[256] {};
+    struct Binding {
+
+        Handler handler;
+
+        ControllerOps controller;
+
+    };
+
+    static Binding bindings[256] {};
 
     bool install(
         uint8_t vector,
-        Handler handler
+        Handler handler,
+        ControllerOps controller
     ) {
         if (vector < 32 ||
             !handler ||
-            handlers[vector]) {
+            bindings[vector].handler) {
             return false;
         }
 
-        handlers[vector] = handler;
+        bindings[vector] = {
+            handler,
+            controller
+        };
 
         return true;
     }
 
     bool remove(uint8_t vector) {
         if (vector < 32 ||
-            !handlers[vector]) {
+            !bindings[vector].handler) {
             return false;
         }
 
-        handlers[vector] = nullptr;
+        bindings[vector] = {};
 
         return true;
     }
 
     void dispatch(const ExceptionFrame* frame) {
 
-        // Processor exceptions retain their
-        // existing fatal handling.
+        // Architectural processor exceptions.
         if (frame->vector < 32) {
             sisyphus_exception_handler(frame);
         }
@@ -53,9 +64,13 @@ namespace x86_64::interrupts {
             );
         }
 
-        Handler handler = handlers[frame->vector];
+        const uint8_t vector =
+            static_cast<uint8_t>(frame->vector);
 
-        if (!handler) {
+        const Binding binding =
+            bindings[vector];
+
+        if (!binding.handler) {
             kernel::panic(
                 "Unhandled interrupt",
                 kernel::PanicCode::ProcessorException,
@@ -63,30 +78,77 @@ namespace x86_64::interrupts {
             );
         }
 
-        handler(*frame);
+        // Allow the interrupt controller to
+        // validate or reject this delivery.
+        if (binding.controller.begin &&
+            !binding.controller.begin(vector)) {
+            return;
+        }
+
+        // Service the device.
+        binding.handler(*frame);
+
+        // Acknowledge the interrupt.
+        if (binding.controller.end) {
+            binding.controller.end(vector);
+        }
     }
 
-    static uint64_t test_hits = 0;
+    // ======================================
+    // Interrupt delivery self-test
+    // ======================================
 
-    static void test_handler(
-        const ExceptionFrame&
-    ) {
-        __atomic_add_fetch(
-            &test_hits,
-            1,
+    static constexpr uint8_t TEST_VECTOR = 0xF0;
+
+    static uint32_t trace = 0;
+
+    static bool accept_test = true;
+
+    static void record(uint32_t event) {
+        const uint32_t old =
+            __atomic_load_n(
+                &trace,
+                __ATOMIC_RELAXED
+            );
+
+        __atomic_store_n(
+            &trace,
+            (old << 4) | event,
             __ATOMIC_RELAXED
         );
     }
 
-    bool self_test() {
-        constexpr uint8_t test_vector = 0xF0;
+    static bool test_begin(uint8_t vector) {
 
-        if (!install(test_vector, test_handler)) {
-            return false;
-        }
+        record(1);
+
+        return vector == TEST_VECTOR &&
+               accept_test;
+    }
+
+    static void test_handler(
+        const ExceptionFrame& frame
+    ) {
+        record(
+            frame.vector == TEST_VECTOR
+                ? 2
+                : 0xF
+        );
+    }
+
+    static void test_end(uint8_t vector) {
+
+        record(
+            vector == TEST_VECTOR
+                ? 3
+                : 0xF
+        );
+    }
+
+    static uint32_t run_test() {
 
         __atomic_store_n(
-            &test_hits,
+            &trace,
             0,
             __ATOMIC_RELAXED
         );
@@ -96,15 +158,61 @@ namespace x86_64::interrupts {
             ::: "memory", "cc"
         );
 
-        const bool passed =
-            __atomic_load_n(
-                &test_hits,
-                __ATOMIC_RELAXED
-            ) == 1;
+        return __atomic_load_n(
+            &trace,
+            __ATOMIC_RELAXED
+        );
+    }
 
-        remove(test_vector);
+    bool self_test() {
 
-        return passed;
+        // Test 1:
+        // Ordinary software interrupt.
+        if (!install(
+            TEST_VECTOR,
+            test_handler
+        )) {
+            return false;
+        }
+
+        const bool software_ok =
+            run_test() == 0x2;
+
+        remove(TEST_VECTOR);
+
+        if (!software_ok) {
+            return false;
+        }
+
+        // Install a simulated controller.
+        if (!install(
+            TEST_VECTOR,
+            test_handler,
+            {
+                test_begin,
+                test_end
+            }
+        )) {
+            return false;
+        }
+
+        // Test 2:
+        // Accepted hardware-style delivery.
+        accept_test = true;
+
+        const bool accepted_ok =
+            run_test() == 0x123;
+
+        // Test 3:
+        // Rejected interrupt delivery.
+        accept_test = false;
+
+        const bool rejected_ok =
+            run_test() == 0x1;
+
+        remove(TEST_VECTOR);
+
+        return accepted_ok && rejected_ok;
     }
 
 }

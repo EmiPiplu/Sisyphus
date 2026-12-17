@@ -8,9 +8,18 @@ namespace x86_64::interrupts {
 
     using Handler = void (*)(const ExceptionFrame&);
 
+    struct ControllerOps {
+
+        bool (*begin)(uint8_t vector) = nullptr;
+
+        void (*end)(uint8_t vector) = nullptr;
+
+    };
+
     bool install(
         uint8_t vector,
-        Handler handler
+        Handler handler,
+        ControllerOps controller = {}
     );
 
     bool remove(uint8_t vector);
