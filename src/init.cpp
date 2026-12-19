@@ -18,6 +18,8 @@
 #include "log.hpp"
 #include "arch/x86_64/interrupts.hpp"
 #include "boot/interrupt_topology.hpp"
+#include "arch/x86_64/registers.hpp"
+#include "boot/boot_protocol.hpp"
 
 namespace kernel::init {
 
@@ -155,6 +157,51 @@ void display(const boot::BootSnapshot& snapshot) {
          graphics::console::columns(), graphics::console::rows());
 }
 
+static uint64_t map_controller(
+    const boot::BootSnapshot& snapshot,
+    const char* name,
+    uint64_t physical
+) {
+    using namespace x86_64::paging;
+
+    uint64_t address = 0;
+    Translation t {};
+
+    if (!map_mmio_page(snapshot, physical, address)
+        || !translate(address, t)
+        || t.physical != physical
+        || t.page_size != 4096
+        || !t.writable
+        || t.executable
+        || t.user_accessible
+        || ((x86_64::read_msr(0x277)
+            >> (t.pat_index * 8)) & 0xFF) != 0) {
+
+        KLog(
+            LogLevel::Warn,
+            "%s MMIO mapping failed: %016llx",
+            name,
+            static_cast<unsigned long long>(physical)
+        );
+
+        panic(
+            "Interrupt controller mapping failed",
+            PanicCode::PagingInitialisation
+        );
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "%s MMIO: %016llx -> %016llx (PAT %u, UC)",
+        name,
+        static_cast<unsigned long long>(physical),
+        static_cast<unsigned long long>(address),
+        unsigned(t.pat_index)
+    );
+
+    return address;
+}
+
 void platform(const boot::BootSnapshot& snapshot) {
 
     if (!snapshot.interrupt_topology.payload) {
@@ -212,6 +259,53 @@ void platform(const boot::BootSnapshot& snapshot) {
         topology.override_count,
         topology.nmi_count
     );
+
+	const uint64_t lapic = map_controller(
+		snapshot,
+		"LAPIC",
+		topology.local_apic_address
+	);
+
+	for (uint32_t i = 0;
+		i < topology.io_apic_count;
+		++i) {
+
+		const auto* record =
+			topology.io_apics + size_t(i) * 16;
+
+		map_controller(
+			snapshot,
+			"IOAPIC",
+			boot::read_u64(record)
+		);
+	}
+
+	uint64_t repeated = 0;
+	uint64_t rejected = 0;
+
+	if (!x86_64::paging::map_mmio_page(
+			snapshot,
+			topology.local_apic_address,
+			repeated
+		)
+		|| repeated != lapic
+		|| x86_64::paging::map_mmio_page(
+			snapshot,
+			boot::read_u64(snapshot.paging.payload),
+			rejected
+		)) {
+
+		panic(
+			"MMIO mapping self-test failed",
+			PanicCode::PagingInitialisation
+		);
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"Interrupt controller MMIO mappings verified"
+	);
+
 }
 
 }

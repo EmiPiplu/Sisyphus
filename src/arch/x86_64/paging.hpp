@@ -2,22 +2,40 @@
 
 #include <stdint.h>
 
+namespace boot {
+    struct BootSnapshot;
+}
+
 namespace x86_64::paging {
 
     struct Translation {
-        uint64_t physical;
-        uint64_t page_size;
+		uint64_t physical;
+		uint64_t page_size;
 
-        bool writable;
-        bool executable;
-        bool user_accessible;
-    };
+		bool writable;
+		bool executable;
+		bool user_accessible;
+
+		uint8_t pat_index;
+	};
 
     inline constexpr uint64_t KERNEL_DYNAMIC_BASE =
     0xFFFFC00000000000ull;
 
     inline constexpr uint64_t KERNEL_DYNAMIC_END =
         KERNEL_DYNAMIC_BASE + 0x40000000ull;
+
+	inline constexpr uint64_t MMIO_BASE =
+    KERNEL_DYNAMIC_END;
+
+	inline constexpr uint64_t MMIO_END =
+		MMIO_BASE + 0x01000000ull;
+
+	bool map_mmio_page(
+		const boot::BootSnapshot& snapshot,
+		uint64_t physical,
+		uint64_t& virtual_address
+	);
 
     bool map_page(
         uint64_t virtual_address,
