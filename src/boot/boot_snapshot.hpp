@@ -22,6 +22,7 @@ namespace boot {
         TagView reservations;
         TagView framebuffer;
         TagView modules;
+        TagView interrupt_topology;
     };
 
     bool inspect_boot_block(

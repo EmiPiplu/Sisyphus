@@ -10,7 +10,7 @@
 #include "reservations.hpp"
 #include "framebuffer.hpp"
 #include "modules.hpp"
-
+#include "interrupt_topology.hpp"
 
 namespace boot {
 
@@ -303,6 +303,21 @@ namespace boot {
                         payload,
                         payload_size
                     };
+
+             } else if (
+                    kind == static_cast<uint32_t>(
+                        TagKind::InterruptTopology
+                    )
+                    && version == 1
+                ) {
+                    if (candidate.interrupt_topology.payload) {
+                        return false;
+                    }
+
+                    candidate.interrupt_topology = {
+                        payload,
+                        payload_size
+                    };
               } else {
                 if (flags & TAG_REQUIRED) {
                     serial::write("  Unsupported required tag\n");
@@ -356,6 +371,20 @@ namespace boot {
 
         if (!inspect_modules(candidate)) {
             return false;
+        }
+
+        if (candidate.interrupt_topology.payload) {
+
+            InterruptTopology topology {};
+
+            if (!decode_interrupt_topology(
+                candidate.interrupt_topology.payload,
+                candidate.interrupt_topology.length,
+                candidate.paging.payload[28],
+                topology
+            )) {
+                return false;
+            }
         }
 
         out = candidate;

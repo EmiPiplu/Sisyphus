@@ -10,4 +10,5 @@ namespace kernel::init {
     void memory(const boot::BootSnapshot& snapshot);
     void resources(const boot::BootSnapshot& snapshot);
     void display(const boot::BootSnapshot& snapshot);
+    void platform(const boot::BootSnapshot& snapshot);
 }

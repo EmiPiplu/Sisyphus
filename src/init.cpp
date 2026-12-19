@@ -17,6 +17,7 @@
 #include "panic.hpp"
 #include "log.hpp"
 #include "arch/x86_64/interrupts.hpp"
+#include "boot/interrupt_topology.hpp"
 
 namespace kernel::init {
 
@@ -152,6 +153,65 @@ void display(const boot::BootSnapshot& snapshot) {
     }
     KLog(LogLevel::Ok, "Framebuffer console online (%ux%u cells)",
          graphics::console::columns(), graphics::console::rows());
+}
+
+void platform(const boot::BootSnapshot& snapshot) {
+
+    if (!snapshot.interrupt_topology.payload) {
+        KLog(
+            LogLevel::Warn,
+            "Interrupt topology unavailable"
+        );
+
+        return;
+    }
+
+    boot::InterruptTopology topology {};
+
+    if (!boot::decode_interrupt_topology(
+        snapshot.interrupt_topology.payload,
+        snapshot.interrupt_topology.length,
+        snapshot.paging.payload[28],
+        topology
+    )) {
+        panic(
+            "Invalid interrupt topology",
+            PanicCode::InvalidBootProtocol
+        );
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "Interrupt topology accepted"
+    );
+
+    KLog(
+        LogLevel::Info,
+        "Local APIC: %016llx; legacy PIC: %s",
+
+        static_cast<unsigned long long>(
+            topology.local_apic_address
+        ),
+
+        topology.legacy_pic_present()
+            ? "present"
+            : "absent"
+    );
+
+    KLog(
+        LogLevel::Info,
+        "Processors: %u enabled / %u described",
+        topology.enabled_processor_count,
+        topology.processor_count
+    );
+
+    KLog(
+        LogLevel::Info,
+        "I/O APICs: %u; IRQ overrides: %u; NMI records: %u",
+        topology.io_apic_count,
+        topology.override_count,
+        topology.nmi_count
+    );
 }
 
 }

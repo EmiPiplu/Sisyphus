@@ -23,6 +23,7 @@ void kernel_main(const void* boot_info) {
     kernel::init::memory(snapshot);
     kernel::init::resources(snapshot);
     kernel::init::display(snapshot);
+    kernel::init::platform(snapshot);
 
     if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();
