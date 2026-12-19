@@ -61,6 +61,17 @@ namespace x86_64 {
         return (uint64_t(high) << 32) | low;
     }
 
+	inline void write_msr(uint32_t msr, uint64_t value) {
+		asm volatile(
+			"wrmsr"
+			:
+			: "c"(msr),
+			"a"(static_cast<uint32_t>(value)),
+			"d"(static_cast<uint32_t>(value >> 32))
+			: "memory"
+		);
+	}
+
     inline void write_cr3(uint64_t value) {
         asm volatile(
             "mov %0, %%cr3"

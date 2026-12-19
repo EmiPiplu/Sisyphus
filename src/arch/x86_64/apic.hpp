@@ -1,0 +1,64 @@
+#pragma once
+
+#include <stdint.h>
+
+namespace boot {
+    struct InterruptTopology;
+}
+
+namespace x86_64::apic {
+
+    enum class Mode : uint8_t {
+        Disabled,
+        XApic,
+        X2Apic
+    };
+
+    struct Info {
+        Mode mode;
+
+        bool x2apic_supported;
+        bool bsp;
+        bool software_enabled;
+
+        uint64_t base_msr;
+        uint64_t physical_base;
+
+        uint32_t id;
+        uint32_t version;
+        uint32_t lvt_count;
+    };
+
+    // nullptr on success; an error message otherwise.
+    const char* probe(
+        uint64_t firmware_base,
+        uint64_t mapped_base,
+        Info& out
+    );
+
+    bool end_of_interrupt();
+
+	struct Configuration {
+		uint32_t acpi_uid;
+
+		uint32_t masked_lvt_count;
+		uint32_t preserved_lvt_count;
+
+		uint32_t expected_nmi_lints;
+		uint32_t active_nmi_lints;
+
+		uint32_t lint[2];
+
+		bool pending;
+		bool in_service;
+	};
+
+	const char* configure(
+		const Info& info,
+		const boot::InterruptTopology& topology,
+		Configuration& out
+	);
+
+	uint64_t spurious_interrupt_count();
+
+}

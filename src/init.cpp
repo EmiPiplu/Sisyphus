@@ -20,6 +20,7 @@
 #include "boot/interrupt_topology.hpp"
 #include "arch/x86_64/registers.hpp"
 #include "boot/boot_protocol.hpp"
+#include "arch/x86_64/apic.hpp"
 
 namespace kernel::init {
 
@@ -305,6 +306,145 @@ void platform(const boot::BootSnapshot& snapshot) {
 		LogLevel::Ok,
 		"Interrupt controller MMIO mappings verified"
 	);
+
+	x86_64::apic::Info info {};
+
+	const char* error = x86_64::apic::probe(
+		topology.local_apic_address,
+		lapic,
+		info
+	);
+
+	KLog(
+		LogLevel::Debug,
+		"IA32_APIC_BASE: %016llx",
+		static_cast<unsigned long long>(info.base_msr)
+	);
+
+	if (error) {
+		panic(
+			error,
+			PanicCode::ApicInitialisation
+		);
+	}
+
+	KLog(
+		LogLevel::Info,
+		"APIC mode: %s; x2APIC supported: %s",
+		info.mode == x86_64::apic::Mode::X2Apic
+			? "x2APIC" : "xAPIC",
+		info.x2apic_supported ? "yes" : "no"
+	);
+
+	KLog(
+		LogLevel::Info,
+		"Local APIC ID: %u; version: %02x; LVT entries: %u",
+		info.id,
+		info.version,
+		info.lvt_count
+	);
+
+	KLog(
+		LogLevel::Info,
+		"Bootstrap processor: %s; APIC software enabled: %s",
+		info.bsp ? "yes" : "no",
+		info.software_enabled ? "yes" : "no"
+	);
+
+	KLog(
+		LogLevel::Ok,
+		"Local APIC probe PASSED"
+	);
+
+	x86_64::apic::Configuration apic_config {};
+
+	const char* config_error =
+		x86_64::apic::configure(
+			info,
+			topology,
+			apic_config
+		);
+
+	if (config_error) {
+		panic(
+			config_error,
+			PanicCode::ApicInitialisation
+		);
+	}
+
+	KLog(
+		LogLevel::Info,
+		"BSP ACPI UID: %u",
+		apic_config.acpi_uid
+	);
+
+	KLog(
+		LogLevel::Info,
+		"LVT entries: %u masked, %u preserved",
+		apic_config.masked_lvt_count,
+		apic_config.preserved_lvt_count
+	);
+
+	KLog(
+		LogLevel::Info,
+		"LINT0: %08x; LINT1: %08x",
+		apic_config.lint[0],
+		apic_config.lint[1]
+	);
+
+	KLog(
+		LogLevel::Info,
+		"NMI LINT mask: expected=%x active=%x",
+		apic_config.expected_nmi_lints,
+		apic_config.active_nmi_lints
+	);
+
+	if (apic_config.expected_nmi_lints !=
+		apic_config.active_nmi_lints) {
+
+		KLog(
+			LogLevel::Warn,
+			"Firmware NMI configuration differs from MADT"
+		);
+	}
+
+	KLog(
+		LogLevel::Info,
+		"APIC pending: %s; in-service: %s",
+		apic_config.pending ? "yes" : "no",
+		apic_config.in_service ? "yes" : "no"
+	);
+
+	KLog(
+		LogLevel::Ok,
+		"Local APIC configuration verified"
+	);
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		const uint64_t before =
+			x86_64::apic::spurious_interrupt_count();
+
+		asm volatile(
+			"int $0xFF"
+			:
+			:
+			: "memory", "cc"
+		);
+
+		if (x86_64::apic::spurious_interrupt_count()
+			!= before + 1) {
+
+			panic(
+				"Spurious vector dispatch test failed",
+				PanicCode::ApicInitialisation
+			);
+		}
+
+		KLog(
+			LogLevel::Ok,
+			"Spurious vector dispatch test PASSED"
+		);
+	}
 
 }
 
