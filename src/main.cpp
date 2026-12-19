@@ -48,7 +48,6 @@ void kernel_main(const void* boot_info) {
     
     KLog(LogLevel::Debug, "Entering bootstrap idle loop");
 
-    
 
     x86_64::idle();
 }

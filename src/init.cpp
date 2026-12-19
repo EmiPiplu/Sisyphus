@@ -21,6 +21,7 @@
 #include "arch/x86_64/registers.hpp"
 #include "boot/boot_protocol.hpp"
 #include "arch/x86_64/apic.hpp"
+#include "arch/x86_64/pic.hpp"
 
 namespace kernel::init {
 
@@ -443,6 +444,36 @@ void platform(const boot::BootSnapshot& snapshot) {
 		KLog(
 			LogLevel::Ok,
 			"Spurious vector dispatch test PASSED"
+		);
+	}
+
+	if (topology.legacy_pic_present()) {
+		x86_64::pic::MaskState state {};
+
+		if (!x86_64::pic::mask_all(state)) {
+			panic(
+				"Failed to mask legacy PIC",
+				PanicCode::PicInitialisation
+			);
+		}
+
+		KLog(
+			LogLevel::Info,
+			"8259 PIC masks: %02x:%02x -> %02x:%02x",
+			unsigned(state.master_before),
+			unsigned(state.slave_before),
+			unsigned(state.master_after),
+			unsigned(state.slave_after)
+		);
+
+		KLog(
+			LogLevel::Ok,
+			"Legacy PIC masked"
+		);
+	} else {
+		KLog(
+			LogLevel::Info,
+			"No legacy PIC described; skipping"
 		);
 	}
 
