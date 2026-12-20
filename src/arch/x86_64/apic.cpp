@@ -2,6 +2,8 @@
 #include "registers.hpp"
 #include "interrupts.hpp"
 #include "hpet.hpp"
+#include "../../time/clocksource.hpp"
+#include "../../panic.hpp"
 
 #include "../../boot/interrupt_topology.hpp"
 #include "../../boot/boot_protocol.hpp"
@@ -787,4 +789,282 @@ namespace x86_64::apic {
 
 		return nullptr;
 	}
+
+	static constexpr uint32_t LVT_TIMER_PERIODIC =
+		1u << 17;
+
+	static uint64_t timer_interrupts = 0;
+
+	static bool timer_delivery_verified = false;
+
+	static bool timer_vector_in_service() {
+		const uint32_t offset =
+			REG_ISR + (TIMER_VECTOR / 32) * 0x10;
+
+		const uint32_t bit =
+			1u << (TIMER_VECTOR % 32);
+
+		return (read(offset) & bit) != 0;
+	}
+
+	static bool timer_vector_pending() {
+		const uint32_t offset =
+			REG_IRR + (TIMER_VECTOR / 32) * 0x10;
+
+		const uint32_t bit =
+			1u << (TIMER_VECTOR % 32);
+
+		return (read(offset) & bit) != 0;
+	}
+
+	static bool timer_begin(uint8_t vector) {
+		return vector == TIMER_VECTOR
+			&& timer_vector_in_service();
+	}
+
+	static void timer_handler(const ExceptionFrame&) {
+		// Keep the monotonic clocksource updated.
+		(void)kernel::time::monotonic_ns();
+	}
+
+	static void timer_end(uint8_t) {
+		if (!end_of_interrupt()) {
+			kernel::panic("LAPIC timer EOI failed");
+		}
+
+		__atomic_add_fetch(
+			&timer_interrupts,
+			1,
+			__ATOMIC_RELAXED
+		);
+	}
+
+	uint64_t timer_interrupt_count() {
+		return __atomic_load_n(
+			&timer_interrupts,
+			__ATOMIC_RELAXED
+		);
+	}
+
+	static bool interrupts_disabled() {
+		uint64_t flags;
+
+		asm volatile(
+			"pushfq\n\t"
+			"popq %0"
+			: "=r"(flags)
+			:
+			: "memory"
+		);
+
+		return (flags & (1ull << 9)) == 0;
+	}
+
+	static void disarm_timer() {
+		write(
+			REG_LVT_TIMER,
+			TIMER_VECTOR | LVT_MASK
+		);
+
+		write(REG_TIMER_INITIAL, 0);
+	}
+
+	static uint32_t timer_reload(uint32_t frequency) {
+		const uint64_t source = timer_frequency_hz();
+
+		if (!source || !frequency) {
+			return 0;
+		}
+
+		uint64_t count = source / frequency;
+
+		// Round to the nearest timer count.
+		if ((source % frequency) * 2 >= frequency) {
+			++count;
+		}
+
+		if (!count || count > UINT32_MAX) {
+			return 0;
+		}
+
+		return static_cast<uint32_t>(count);
+	}
+	
+	static bool arm_timer(
+		uint32_t count,
+		bool periodic
+	) {
+		if (!interrupts_disabled() || !count) {
+			return false;
+		}
+
+		disarm_timer();
+
+		if (timer_vector_pending()
+			|| timer_vector_in_service()) {
+			return false;
+		}
+
+		write(
+			REG_TIMER_DIVIDE,
+			TIMER_DIVIDE_16
+		);
+
+		const uint32_t lvt =
+			TIMER_VECTOR |
+			(periodic ? LVT_TIMER_PERIODIC : 0);
+
+		write(REG_LVT_TIMER, lvt);
+
+		constexpr uint32_t VERIFY_MASK =
+			0xFFu |
+			LVT_MASK |
+			(3u << 17);
+
+		if ((read(REG_LVT_TIMER) & VERIFY_MASK)
+			!= lvt) {
+			disarm_timer();
+			return false;
+		}
+
+		if ((read(REG_TIMER_DIVIDE) & 0xBu)
+			!= TIMER_DIVIDE_16) {
+			disarm_timer();
+			return false;
+		}
+
+		// Writing the initial count starts the timer.
+		write(REG_TIMER_INITIAL, count);
+
+		return true;
+	}
+
+	const char* test_timer_interrupt() {
+		if (!interrupts_disabled()) {
+			return "Timer test requires interrupts disabled";
+		}
+
+		if (!kernel::time::available()
+			|| !kernel::time::healthy()) {
+			return "Timer test requires a healthy clocksource";
+		}
+
+		const uint32_t count = timer_reload(100);
+
+		if (!count) {
+			return "Invalid LAPIC timer reload value";
+		}
+
+		if (!interrupts::install(
+				TIMER_VECTOR,
+				timer_handler,
+				{
+					timer_begin,
+					timer_end
+				}
+			)) {
+			return "Failed to install timer interrupt handler";
+		}
+
+		__atomic_store_n(
+			&timer_interrupts,
+			0,
+			__ATOMIC_RELAXED
+		);
+
+		const uint64_t start =
+			kernel::time::monotonic_ns();
+
+		if (!arm_timer(count, false)) {
+			return "Failed to arm one-shot timer";
+		}
+
+		// Well, here goes nothing.
+		asm volatile(
+			"sti\n\t"
+			"nop"
+			::: "memory", "cc"
+		);
+
+		constexpr uint64_t TIMEOUT_NS =
+			500'000'000ull;
+
+		constexpr uint64_t MAX_POLLS =
+			1'000'000ull;
+
+		for (uint64_t i = 0; i < MAX_POLLS; ++i) {
+			if (timer_interrupt_count() != 0) {
+				break;
+			}
+
+			const uint64_t now =
+				kernel::time::monotonic_ns();
+
+			if (now - start >= TIMEOUT_NS) {
+				break;
+			}
+
+			asm volatile("pause");
+		}
+
+		asm volatile("cli" ::: "memory");
+
+		disarm_timer();
+
+		if (!kernel::time::healthy()) {
+			return "Clocksource failed during timer test";
+		}
+
+		if (timer_interrupt_count() == 0) {
+			return "LAPIC timer interrupt timed out";
+		}
+
+		if (timer_interrupt_count() != 1) {
+			return "Unexpected number of timer interrupts";
+		}
+
+		if (timer_vector_in_service()) {
+			return "LAPIC timer interrupt remains in service";
+		}
+
+		if (timer_vector_pending()) {
+			return "Unexpected pending LAPIC timer interrupt";
+		}
+
+		timer_delivery_verified = true;
+
+		return nullptr;
+	}
+
+	const char* start_periodic_timer(
+		uint32_t frequency
+	) {
+		if (!interrupts_disabled()) {
+			return "Periodic timer requires interrupts disabled";
+		}
+
+		if (!timer_delivery_verified) {
+			return "LAPIC timer delivery not verified";
+		}
+
+		const uint32_t count =
+			timer_reload(frequency);
+
+		if (!count) {
+			return "Invalid periodic timer frequency";
+		}
+
+		__atomic_store_n(
+			&timer_interrupts,
+			0,
+			__ATOMIC_RELAXED
+		);
+
+		if (!arm_timer(count, true)) {
+			return "Failed to arm periodic LAPIC timer";
+		}
+
+		return nullptr;
+	}
+
 }

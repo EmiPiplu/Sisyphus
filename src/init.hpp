@@ -15,4 +15,5 @@ namespace kernel::init {
 	void timers(const boot::BootSnapshot& snapshot);
 	void tsc();
 	void clocksource();
+	void timer_interrupts();
 }

@@ -1089,4 +1089,41 @@ void acpi_tables(const boot::BootSnapshot& snapshot) {
     );
 }
 
+void timer_interrupts() {
+    namespace apic = x86_64::apic;
+
+    KLog(
+        LogLevel::Debug,
+        "Testing LAPIC hardware interrupt delivery"
+    );
+
+    if (const char* error =
+            apic::test_timer_interrupt()) {
+        kernel::panic(error);
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "LAPIC hardware interrupt delivery PASSED"
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "LAPIC interrupt acknowledgement verified"
+    );
+
+    constexpr uint32_t frequency = 100;
+
+    if (const char* error =
+            apic::start_periodic_timer(frequency)) {
+        kernel::panic(error);
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "Periodic LAPIC timer armed (%u Hz)",
+        frequency
+    );
+}
+
 }

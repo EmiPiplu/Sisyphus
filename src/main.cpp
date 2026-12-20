@@ -49,9 +49,14 @@ if constexpr (config::RUN_LOG_DEMO) {
     ) {
         asm volatile("ud2" ::: "memory");
     }
-    
-    KLog(LogLevel::Debug, "Entering bootstrap idle loop");
 
+	kernel::init::timer_interrupts();
 
-    x86_64::idle();
+	KLog(
+		LogLevel::Debug,
+		"Entering bootstrap idle loop"
+	);
+
+	x86_64::idle();
+
 }

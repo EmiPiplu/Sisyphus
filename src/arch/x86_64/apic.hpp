@@ -76,4 +76,10 @@ namespace x86_64::apic {
 
 	uint64_t timer_frequency_hz();
 
+	const char* test_timer_interrupt();
+
+	const char* start_periodic_timer(uint32_t frequency);
+
+	uint64_t timer_interrupt_count();
+
 }
