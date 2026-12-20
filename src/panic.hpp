@@ -22,6 +22,7 @@ namespace kernel {
         InitrdInitialisation         = 0x0000000A,
 		ApicInitialisation 			 = 0x0000000B,
 		PicInitialisation 			 = 0x0000000C,
+		IoApicInitialisation 		 = 0x0000000D,
     };
 
     [[noreturn]]

@@ -22,6 +22,7 @@
 #include "boot/boot_protocol.hpp"
 #include "arch/x86_64/apic.hpp"
 #include "arch/x86_64/pic.hpp"
+#include "arch/x86_64/ioapic.hpp"
 
 namespace kernel::init {
 
@@ -275,12 +276,130 @@ void platform(const boot::BootSnapshot& snapshot) {
 		const auto* record =
 			topology.io_apics + size_t(i) * 16;
 
-		map_controller(
+		const uint64_t physical =
+			boot::read_u64(record);
+
+		const uint32_t id =
+			boot::read_u32(record + 8);
+
+		const uint32_t gsi =
+			boot::read_u32(record + 12);
+
+		const uint64_t mapped = map_controller(
 			snapshot,
 			"IOAPIC",
-			boot::read_u64(record)
+			physical
+		);
+
+		const x86_64::ioapic::Controller* controller =
+			nullptr;
+
+		const char* error = x86_64::ioapic::probe(
+			physical,
+			mapped,
+			id,
+			gsi,
+			controller
+		);
+
+		if (error) {
+			panic(
+				error,
+				PanicCode::IoApicInitialisation
+			);
+		}
+
+		KLog(
+			LogLevel::Info,
+			"IOAPIC %u: MADT ID=%u, ID register=%08x, version=%02x",
+			i,
+			controller->firmware_id,
+			controller->id_register,
+			controller->version()
+		);
+
+		KLog(
+			LogLevel::Info,
+			"IOAPIC %u: %u inputs; GSI %u-%u",
+			i,
+			controller->input_count,
+			controller->gsi_base,
+			controller->gsi_last()
+		);
+
+		if (controller->hardware_id() !=
+			controller->firmware_id) {
+
+			KLog(
+				LogLevel::Warn,
+				"IOAPIC %u: ID field differs from MADT",
+				i
+			);
+		}
+		uint32_t pin = 0;
+
+		if (x86_64::ioapic::find_gsi(
+				controller->gsi_base,
+				pin
+			) != controller ||
+			pin != 0 ||
+			x86_64::ioapic::find_gsi(
+				controller->gsi_last(),
+				pin
+			) != controller ||
+			pin != controller->input_count - 1) {
+
+			panic(
+				"I/O APIC GSI range lookup failed",
+				PanicCode::IoApicInitialisation
+			);
+		}
+		uint32_t masked = 0;
+
+		for (uint32_t pin = 0;
+			pin < controller->input_count;
+			++pin) {
+
+			uint64_t raw = 0;
+
+			if (!x86_64::ioapic::read_route(
+				*controller,
+				pin,
+				raw
+			)) {
+				panic(
+					"Failed to inspect I/O APIC routing",
+					PanicCode::IoApicInitialisation
+				);
+			}
+
+			if (raw & (1ull << 16)) {
+				++masked;
+			} else {
+				KLog(
+					LogLevel::Debug,
+					"IOAPIC %u: unmasked GSI %u; RTE=%016llx",
+					i,
+					controller->gsi_base + pin,
+					static_cast<unsigned long long>(raw)
+				);
+			}
+		}
+
+		KLog(
+			LogLevel::Info,
+			"IOAPIC %u: %u masked, %u unmasked",
+			i,
+			masked,
+			controller->input_count - masked
 		);
 	}
+
+	KLog(
+		LogLevel::Ok,
+		"I/O APIC inventory verified (%u controllers)",
+		x86_64::ioapic::count()
+	);
 
 	uint64_t repeated = 0;
 	uint64_t rejected = 0;
