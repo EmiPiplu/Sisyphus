@@ -51,4 +51,21 @@ namespace x86_64::ioapic {
         uint64_t& raw
     );
 
+	enum class RouteKind : uint8_t {
+		Ordinary,
+		Nmi,
+		Smi,
+		Extended
+	};
+
+	struct MaskReport {
+		uint32_t already_masked;
+		uint32_t newly_masked;
+		uint32_t preserved;
+	};
+
+	RouteKind classify_route(uint64_t raw);
+
+	const char* mask_ordinary(MaskReport& out);
+
 }

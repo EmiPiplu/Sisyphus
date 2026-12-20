@@ -23,6 +23,7 @@
 #include "arch/x86_64/apic.hpp"
 #include "arch/x86_64/pic.hpp"
 #include "arch/x86_64/ioapic.hpp"
+#include "arch/x86_64/irq_routing.hpp"
 
 namespace kernel::init {
 
@@ -596,6 +597,70 @@ void platform(const boot::BootSnapshot& snapshot) {
 		);
 	}
 
+	x86_64::ioapic::MaskReport mask_report {};
+
+	const char* mask_error =
+		x86_64::ioapic::mask_ordinary(mask_report);
+
+	if (mask_error) {
+		panic(
+			mask_error,
+			PanicCode::IoApicInitialisation
+		);
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"I/O APIC routes: %u already masked, %u newly masked, %u preserved",
+		mask_report.already_masked,
+		mask_report.newly_masked,
+		mask_report.preserved
+	);
+
+	uint32_t candidates = 0;
+
+	for (unsigned irq = 0; irq < 16; ++irq) {
+		x86_64::irq_routing::LegacyRoute route {};
+
+		const char* route_error =
+			x86_64::irq_routing::resolve_isa(
+				topology,
+				irq,
+				route
+			);
+
+		if (route_error) {
+			KLog(
+				LogLevel::Info,
+				"ISA IRQ %u unavailable: %s",
+				irq,
+				route_error
+			);
+
+			continue;
+		}
+
+		++candidates;
+
+		if (route.overridden) {
+			KLog(
+				LogLevel::Info,
+				"ISA IRQ %u -> GSI %u (IOAPIC ID %u, pin %u), %s/%s",
+				irq,
+				route.gsi,
+				route.controller->firmware_id,
+				route.pin,
+				route.active_low ? "low" : "high",
+				route.level_triggered ? "level" : "edge"
+			);
+		}
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"ISA route candidates: %u/16",
+		candidates
+	);
 }
 
 }
