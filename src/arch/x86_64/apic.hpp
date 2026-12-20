@@ -61,4 +61,19 @@ namespace x86_64::apic {
 
 	uint64_t spurious_interrupt_count();
 
+	inline constexpr uint32_t CALIBRATION_SAMPLES = 5;
+
+	struct TimerCalibration {
+		uint64_t samples_hz[CALIBRATION_SAMPLES];
+
+		uint64_t frequency_hz;
+		uint64_t spread_ppm;
+	};
+
+	const char* calibrate_timer(
+		TimerCalibration& out
+	);
+
+	uint64_t timer_frequency_hz();
+
 }

@@ -1,11 +1,29 @@
 #include "apic.hpp"
 #include "registers.hpp"
 #include "interrupts.hpp"
+#include "hpet.hpp"
 
 #include "../../boot/interrupt_topology.hpp"
 #include "../../boot/boot_protocol.hpp"
 
 namespace x86_64::apic {
+
+
+	static constexpr uint32_t REG_TIMER_CURRENT = 0x390;
+	static constexpr uint32_t REG_TIMER_DIVIDE = 0x3E0;
+
+	static constexpr uint32_t TIMER_DIVIDE_16 = 0x3;
+
+	static constexpr uint64_t SAMPLE_FS =
+		50'000'000'000'000ull;
+
+	static constexpr uint64_t MAX_SAMPLE_FS =
+		100'000'000'000'000ull;
+
+	static constexpr uint64_t MAX_BRACKET_FS =
+		100'000'000'000ull;
+
+	static uint64_t calibrated_hz = 0;
 
     static constexpr uint32_t APIC_BASE_MSR = 0x1B;
 
@@ -135,6 +153,244 @@ namespace x86_64::apic {
 			reg,
 			value
 		);
+	}
+
+	static bool measure_timer(uint64_t& frequency) {
+		const auto& reference = hpet::information();
+
+		const uint64_t period =
+			reference.period_fs;
+
+		if (!period || period > 100'000'000) {
+			return false;
+		}
+
+		const uint64_t target =
+			(SAMPLE_FS + period - 1) / period;
+
+		const uint64_t maximum =
+			MAX_SAMPLE_FS / period;
+
+		const uint64_t max_bracket =
+			MAX_BRACKET_FS / period;
+
+		if (!reference.counter_64bit
+			&& maximum > UINT32_MAX) {
+			return false;
+		}
+
+		// Start a long one-shot countdown.
+		write(REG_TIMER_INITIAL, UINT32_MAX);
+
+		const uint64_t begin_before =
+			hpet::counter();
+
+		const uint32_t begin_count =
+			read(REG_TIMER_CURRENT);
+
+		const uint64_t begin_after =
+			hpet::counter();
+
+		const uint64_t begin_span = hpet::elapsed(
+			begin_before,
+			begin_after
+		);
+
+		if (!begin_count || begin_span > max_bracket) {
+			write(REG_TIMER_INITIAL, 0);
+
+			return false;
+		}
+
+		bool reached = false;
+
+		// Wait for the reference clock.
+		for (uint32_t i = 0; i < 2'000'000; ++i) {
+			const uint64_t delta = hpet::elapsed(
+				begin_before,
+				hpet::counter()
+			);
+
+			if (delta >= target + begin_span / 2) {
+				reached = true;
+
+				break;
+			}
+
+			asm volatile("pause" ::: "memory");
+		}
+
+		const uint64_t end_before =
+			hpet::counter();
+
+		const uint32_t end_count =
+			read(REG_TIMER_CURRENT);
+
+		const uint64_t end_after =
+			hpet::counter();
+
+		// Always stop the countdown.
+		write(REG_TIMER_INITIAL, 0);
+
+		if (!reached
+			|| !end_count
+			|| end_count >= begin_count) {
+			return false;
+		}
+
+		const uint64_t span = hpet::elapsed(
+			begin_before,
+			end_before
+		);
+
+		const uint64_t end_span = hpet::elapsed(
+			end_before,
+			end_after
+		);
+
+		if (span > maximum
+			|| end_span > max_bracket
+			|| span < begin_span / 2) {
+			return false;
+		}
+
+		// Estimate the HPET time at the midpoint
+		// of each LAPIC register read.
+		const uint64_t ticks =
+			span
+			+ end_span / 2
+			- begin_span / 2;
+
+		if (ticks < target || ticks > maximum) {
+			return false;
+		}
+
+		const uint64_t ns =
+			ticks * period / 1'000'000;
+
+		const uint64_t decrements =
+			begin_count - end_count;
+
+		frequency = (
+			decrements * 1'000'000'000ull
+			+ ns / 2
+		) / ns;
+
+		return frequency != 0;
+	}
+
+	uint64_t timer_frequency_hz() {
+		return calibrated_hz;
+	}
+
+	const char* calibrate_timer(
+		TimerCalibration& out
+	) {
+		if (active_mode == Mode::Disabled
+			|| !hpet::available()) {
+			return "Timer reference unavailable";
+		}
+
+		if (calibrated_hz) {
+			return "LAPIC timer already calibrated";
+		}
+
+		uint64_t flags;
+
+		asm volatile(
+			"pushfq\n\t"
+			"popq %0"
+			: "=r"(flags)
+			:
+			: "memory"
+		);
+
+		// Bootstrap calibration must run with IF clear.
+		if (flags & (1ull << 9)) {
+			return "Calibration requires interrupts disabled";
+		}
+
+		// Masked, one-shot mode.
+		write(
+			REG_LVT_TIMER,
+			LVT_MASK | TIMER_VECTOR
+		);
+
+		write(REG_TIMER_INITIAL, 0);
+
+		write(
+			REG_TIMER_DIVIDE,
+			TIMER_DIVIDE_16
+		);
+
+		if ((read(REG_LVT_TIMER)
+				& (LVT_MASK | (3u << 17) | 0xFFu))
+				!= (LVT_MASK | TIMER_VECTOR)
+			|| (read(REG_TIMER_DIVIDE) & 0xBu)
+				!= TIMER_DIVIDE_16) {
+			return "LAPIC timer setup rejected";
+		}
+
+		TimerCalibration result {};
+
+		uint32_t valid = 0;
+
+		// Allow several measurement retries.
+		for (uint32_t attempt = 0;
+			attempt < 10 && valid < CALIBRATION_SAMPLES;
+			++attempt) {
+
+			uint64_t frequency = 0;
+
+			if (measure_timer(frequency)) {
+				result.samples_hz[valid++] = frequency;
+			}
+		}
+
+		if (valid != CALIBRATION_SAMPLES) {
+			return "Insufficient LAPIC timer samples";
+		}
+
+		uint64_t sorted[CALIBRATION_SAMPLES];
+
+		// Insertion sort over five elements.
+		for (uint32_t i = 0;
+			i < CALIBRATION_SAMPLES;
+			++i) {
+
+			sorted[i] = result.samples_hz[i];
+
+			for (uint32_t j = i;
+				j > 0 && sorted[j] < sorted[j - 1];
+				--j) {
+
+				const uint64_t temp = sorted[j];
+
+				sorted[j] = sorted[j - 1];
+				sorted[j - 1] = temp;
+			}
+		}
+
+		result.frequency_hz = sorted[2];
+
+		result.spread_ppm =
+			(sorted[4] - sorted[0])
+			* 1'000'000ull
+			/ result.frequency_hz;
+
+		out = result;
+
+		// Require the central three measurements
+		// to agree within approximately 1%.
+		if ((sorted[3] - sorted[1])
+				* 1'000'000ull
+				/ result.frequency_hz > 10'000) {
+			return "Unstable LAPIC timer frequency";
+		}
+
+		calibrated_hz = result.frequency_hz;
+
+		return nullptr;
 	}
 
 	const char* probe(

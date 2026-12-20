@@ -13,4 +13,6 @@ namespace kernel::init {
     void platform(const boot::BootSnapshot& snapshot);
 	void acpi_tables(const boot::BootSnapshot& snapshot);
 	void timers(const boot::BootSnapshot& snapshot);
+	void tsc();
+	void clocksource();
 }

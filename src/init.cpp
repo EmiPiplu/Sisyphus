@@ -26,8 +26,228 @@
 #include "arch/x86_64/irq_routing.hpp"
 #include "acpi/tables.hpp"
 #include "arch/x86_64/hpet.hpp"
+#include "arch/x86_64/tsc.hpp"
+#include "time/clocksource.hpp"
 
 namespace kernel::init {
+
+void clocksource() {
+    if (!time::initialise()) {
+        KLog(
+            LogLevel::Warn,
+            "No suitable clocksource available"
+        );
+
+        return;
+    }
+
+    const auto& source =
+        time::information();
+
+    KLog(
+        LogLevel::Ok,
+        "Clocksource selected: %s",
+        source.name
+    );
+
+    KLog(
+        LogLevel::Info,
+        "Clocksource: %u-bit, %llu Hz",
+        static_cast<unsigned>(source.counter_bits),
+        static_cast<unsigned long long>(
+            source.frequency_hz
+        )
+    );
+
+    if (source.max_update_interval_ns) {
+        KLog(
+            LogLevel::Info,
+            "Clocksource update interval limit: %llu ms",
+            static_cast<unsigned long long>(
+                source.max_update_interval_ns
+                / 1'000'000
+            )
+        );
+    }
+
+    if (!x86_64::hpet::available()) {
+        return;
+    }
+
+    const uint64_t period =
+        x86_64::hpet::information().period_fs;
+
+    if (!period) {
+        return;
+    }
+
+    // Approximately 10 milliseconds.
+    const uint64_t target =
+        (10'000'000'000'000ull + period - 1)
+        / period;
+
+    const uint64_t begin_ns =
+        time::monotonic_ns();
+
+    const uint64_t begin_reference =
+        x86_64::hpet::counter();
+
+    uint64_t reference_ticks = 0;
+
+    for (uint32_t i = 0; i < 2'000'000; ++i) {
+        reference_ticks = x86_64::hpet::elapsed(
+            begin_reference,
+            x86_64::hpet::counter()
+        );
+
+        if (reference_ticks >= target) {
+            break;
+        }
+
+        asm volatile("pause" ::: "memory");
+    }
+
+    const uint64_t end_ns =
+        time::monotonic_ns();
+
+    if (!time::healthy()
+        || end_ns <= begin_ns
+        || reference_ticks < target
+        || reference_ticks >
+            100'000'000'000'000ull / period) {
+
+        KLog(
+            LogLevel::Warn,
+            "Monotonic clock sanity check failed"
+        );
+
+        return;
+    }
+
+    const uint64_t expected_ns =
+        reference_ticks * period / 1'000'000;
+
+    const uint64_t elapsed_ns =
+        end_ns - begin_ns;
+
+    const uint64_t difference =
+        elapsed_ns > expected_ns
+            ? elapsed_ns - expected_ns
+            : expected_ns - elapsed_ns;
+
+    KLog(
+        LogLevel::Info,
+        "Clock elapsed: %llu ns; reference: %llu ns",
+        static_cast<unsigned long long>(elapsed_ns),
+        static_cast<unsigned long long>(expected_ns)
+    );
+
+    if (difference > 1'000'000ull) {
+        KLog(
+            LogLevel::Warn,
+            "Monotonic clock sanity check mismatch"
+        );
+
+        return;
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "Monotonic clock online"
+    );
+}
+
+void tsc() {
+    const char* error =
+        x86_64::tsc::initialise();
+
+    const auto& info =
+        x86_64::tsc::information();
+
+    KLog(
+        LogLevel::Info,
+        "TSC: %s; invariant: %s; RDTSCP: %s",
+        info.present ? "present" : "absent",
+        info.invariant ? "yes" : "no",
+        info.rdtscp ? "yes" : "no"
+    );
+
+    KLog(
+        LogLevel::Info,
+        "TSC deadline: %s; ARAT: %s",
+        info.deadline ? "yes" : "no",
+        info.lapic_always_running ? "yes" : "no"
+    );
+
+    if (info.advertised_hz) {
+        KLog(
+            LogLevel::Info,
+            "TSC advertised frequency: %llu Hz",
+            static_cast<unsigned long long>(
+                info.advertised_hz
+            )
+        );
+    } else {
+        KLog(
+            LogLevel::Info,
+            "TSC frequency not enumerated"
+        );
+    }
+
+    if (info.measured_hz) {
+        for (uint32_t i = 0;
+             i < x86_64::tsc::SAMPLE_COUNT;
+             ++i) {
+
+            KLog(
+                LogLevel::Debug,
+                "TSC sample %u: %llu Hz",
+                i + 1,
+                static_cast<unsigned long long>(
+                    info.samples_hz[i]
+                )
+            );
+        }
+
+        KLog(
+            LogLevel::Info,
+            "TSC calibration spread: %llu ppm",
+            static_cast<unsigned long long>(
+                info.spread_ppm
+            )
+        );
+    }
+
+    if (error) {
+        KLog(
+            LogLevel::Warn,
+            "TSC initialisation: %s",
+            error
+        );
+
+        return;
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "TSC calibrated: %llu Hz",
+        static_cast<unsigned long long>(
+            info.measured_hz
+        )
+    );
+
+    if (info.bsp_candidate) {
+        KLog(
+            LogLevel::Ok,
+            "TSC accepted as BSP clocksource candidate"
+        );
+    } else {
+        KLog(
+            LogLevel::Warn,
+            "TSC not invariant; retaining HPET as reference"
+        );
+    }
+}
 
 void cpu() {
     x86_64::gdt::init();
@@ -286,6 +506,54 @@ void timers(const boot::BootSnapshot& snapshot) {
         LogLevel::Ok,
         "HPET comparator interrupts disabled"
     );
+
+	x86_64::apic::TimerCalibration calibration {};
+
+	const char* lapic_error =
+		x86_64::apic::calibrate_timer(calibration);
+
+	if (calibration.frequency_hz) {
+		for (uint32_t i = 0;
+			i < x86_64::apic::CALIBRATION_SAMPLES;
+			++i) {
+
+			KLog(
+				LogLevel::Debug,
+				"LAPIC timer sample %u: %llu Hz",
+				i + 1,
+				static_cast<unsigned long long>(
+					calibration.samples_hz[i]
+				)
+			);
+		}
+
+		KLog(
+			LogLevel::Info,
+			"LAPIC calibration spread: %llu ppm",
+			static_cast<unsigned long long>(
+				calibration.spread_ppm
+			)
+		);
+	}
+
+	if (lapic_error) {
+		KLog(
+			LogLevel::Warn,
+			"LAPIC timer calibration: %s",
+			lapic_error
+		);
+
+		return;
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"LAPIC timer calibrated: %llu Hz (divide 16)",
+		static_cast<unsigned long long>(
+			calibration.frequency_hz
+		)
+	);
+
 }
 
 void platform(const boot::BootSnapshot& snapshot) {
