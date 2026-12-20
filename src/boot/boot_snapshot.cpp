@@ -318,6 +318,21 @@ namespace boot {
                         payload,
                         payload_size
                     };
+
+			} else if (
+					kind == static_cast<uint32_t>(TagKind::AcpiRoot)
+					&& version == 1
+				) {
+					if (candidate.acpi_root.payload
+						|| payload_size < 28
+						|| payload_size > 4104) {
+						return false;
+					}
+
+					candidate.acpi_root = {
+						payload,
+						payload_size
+					};
               } else {
                 if (flags & TAG_REQUIRED) {
                     serial::write("  Unsupported required tag\n");

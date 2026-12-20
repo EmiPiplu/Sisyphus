@@ -24,6 +24,8 @@
 #include "arch/x86_64/pic.hpp"
 #include "arch/x86_64/ioapic.hpp"
 #include "arch/x86_64/irq_routing.hpp"
+#include "acpi/tables.hpp"
+#include "arch/x86_64/hpet.hpp"
 
 namespace kernel::init {
 
@@ -204,6 +206,86 @@ static uint64_t map_controller(
     );
 
     return address;
+}
+
+void timers(const boot::BootSnapshot& snapshot) {
+    x86_64::hpet::Descriptor descriptor {};
+
+    const char* error = x86_64::hpet::discover(
+        snapshot.paging.payload[28],
+        descriptor
+    );
+
+    if (error) {
+        KLog(
+            LogLevel::Warn,
+            "HPET discovery: %s",
+            error
+        );
+
+        return;
+    }
+
+    const uint64_t mapped = map_controller(
+        snapshot,
+        "HPET",
+        descriptor.physical_base
+    );
+
+    x86_64::hpet::Info info {};
+
+    error = x86_64::hpet::start(mapped, info);
+
+    if (error) {
+        KLog(
+            LogLevel::Warn,
+            "HPET initialisation: %s",
+            error
+        );
+
+        return;
+    }
+
+    if ((descriptor.block_id & ~(1u << 14))
+        != (info.hardware_id & ~(1u << 14))) {
+        KLog(
+            LogLevel::Warn,
+            "HPET firmware/hardware ID mismatch"
+        );
+    }
+
+    KLog(
+        LogLevel::Info,
+        "HPET %u: ID=%08x, %u comparators",
+        static_cast<unsigned>(descriptor.number),
+        info.hardware_id,
+        info.timer_count
+    );
+
+    KLog(
+        LogLevel::Info,
+        "HPET counter: %u-bit; period=%u fs",
+        info.counter_64bit ? 64u : 32u,
+        info.period_fs
+    );
+
+    KLog(
+        LogLevel::Info,
+        "HPET frequency: %llu Hz",
+        static_cast<unsigned long long>(
+            info.frequency_hz
+        )
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "HPET main counter running"
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "HPET comparator interrupts disabled"
+    );
 }
 
 void platform(const boot::BootSnapshot& snapshot) {
@@ -661,6 +743,82 @@ void platform(const boot::BootSnapshot& snapshot) {
 		"ISA route candidates: %u/16",
 		candidates
 	);
+}
+
+void acpi_tables(const boot::BootSnapshot& snapshot) {
+    const char* error =
+        ::acpi::initialise(snapshot);
+
+    if (error) {
+        KLog(LogLevel::Warn, "ACPI: %s", error);
+
+        return;
+    }
+
+    const auto& root = ::acpi::root();
+
+    char root_signature[5] {};
+
+    for (unsigned i = 0; i < 4; ++i) {
+        root_signature[i] = root.bytes[i];
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "ACPI %s accepted at %016llx",
+        root_signature,
+        static_cast<unsigned long long>(root.physical)
+    );
+
+    uint32_t valid = 0;
+
+    for (uint32_t i = 0;
+         i < ::acpi::table_count();
+         ++i) {
+
+        ::acpi::Table table {};
+
+        if (!::acpi::table_at(i, table)) {
+            KLog(
+                LogLevel::Warn,
+                "ACPI table entry %u rejected",
+                i
+            );
+
+            continue;
+        }
+
+        char signature[5] {};
+
+        for (unsigned j = 0; j < 4; ++j) {
+            const uint8_t c = table.bytes[j];
+
+            signature[j] =
+                c >= 32 && c <= 126 ? char(c) : '?';
+        }
+
+        KLog(
+            LogLevel::Info,
+            "ACPI %s: %016llx, %u bytes, rev %u",
+            signature,
+            static_cast<unsigned long long>(
+                table.physical
+            ),
+            table.length,
+            static_cast<unsigned>(table.bytes[8])
+        );
+
+        ++valid;
+    }
+
+    KLog(
+        valid == ::acpi::table_count()
+            ? LogLevel::Ok
+            : LogLevel::Warn,
+        "ACPI tables: %u/%u validated",
+        valid,
+        ::acpi::table_count()
+    );
 }
 
 }

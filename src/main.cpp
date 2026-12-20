@@ -23,7 +23,9 @@ void kernel_main(const void* boot_info) {
     kernel::init::memory(snapshot);
     kernel::init::resources(snapshot);
     kernel::init::display(snapshot);
+	kernel::init::acpi_tables(snapshot);
     kernel::init::platform(snapshot);
+	kernel::init::timers(snapshot);
 
     if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();

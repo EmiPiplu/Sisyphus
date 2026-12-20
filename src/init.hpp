@@ -11,4 +11,6 @@ namespace kernel::init {
     void resources(const boot::BootSnapshot& snapshot);
     void display(const boot::BootSnapshot& snapshot);
     void platform(const boot::BootSnapshot& snapshot);
+	void acpi_tables(const boot::BootSnapshot& snapshot);
+	void timers(const boot::BootSnapshot& snapshot);
 }
