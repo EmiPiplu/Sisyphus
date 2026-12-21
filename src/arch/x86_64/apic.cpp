@@ -71,7 +71,6 @@ namespace x86_64::apic {
 
 	static constexpr uint8_t SPURIOUS_VECTOR = 0xFF;
 	static constexpr uint8_t ERROR_VECTOR = 0xFE;
-	static constexpr uint8_t TIMER_VECTOR = 0x40;
 	static constexpr uint8_t DORMANT_VECTOR = 0xEF;
 
 	static constexpr uint32_t REG_TIMER_INITIAL = 0x380;

@@ -15,4 +15,6 @@ namespace selftest {
     void graphics_demo();
     void log_demo();
 	void scheduler();
+	void preemption();
+	void sleeping();
 }

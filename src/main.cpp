@@ -68,6 +68,23 @@ if constexpr (config::RUN_LOG_DEMO) {
 		selftest::scheduler();
 	}
 
+	if (!kernel::scheduler::enable_preemption()) {
+		kernel::panic(
+			"Failed to enable scheduler preemption"
+		);
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"Preemptive scheduler enabled"
+	);
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		selftest::preemption();
+
+		selftest::sleeping();
+	}
+
 	KLog(
 		LogLevel::Debug,
 		"Entering bootstrap idle loop"

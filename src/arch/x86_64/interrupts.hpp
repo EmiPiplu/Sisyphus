@@ -28,6 +28,11 @@ namespace x86_64::interrupts {
 
     bool remove(uint8_t vector);
 
+	bool attach_resume_selector(
+		uint8_t vector,
+		ResumeSelector resume
+	);
+
     bool self_test();
 
 }

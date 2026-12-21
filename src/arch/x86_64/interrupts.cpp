@@ -1,4 +1,5 @@
 #include "interrupts.hpp"
+#include "interrupt_guard.hpp"
 
 #include "../../panic.hpp"
 
@@ -6,6 +7,8 @@ extern "C" [[noreturn]]
 void sisyphus_exception_handler(
     const x86_64::ExceptionFrame* frame
 );
+
+
 
 namespace x86_64::interrupts {
 
@@ -100,6 +103,26 @@ namespace x86_64::interrupts {
 
 		// Resume the original thread.
 		return frame;
+	}
+
+
+	bool attach_resume_selector(
+		uint8_t vector,
+		ResumeSelector resume
+	) {
+		InterruptGuard guard;
+
+		if (vector < 32 ||
+			!resume ||
+			!bindings[vector].handler ||
+			bindings[vector].resume) {
+
+			return false;
+		}
+
+		bindings[vector].resume = resume;
+
+		return true;
 	}
 
     // ======================================

@@ -101,6 +101,14 @@ namespace selftest {
             );
         }
 
+		if (!sched::reap(a) ||
+			!sched::reap(b)) {
+
+			kernel::panic(
+				"Failed to reap test threads"
+			);
+		}
+
         kernel::KLog(
             kernel::LogLevel::Ok,
             "Kernel thread self-test PASSED"
