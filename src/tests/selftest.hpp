@@ -14,4 +14,5 @@ namespace selftest {
     void initrd();
     void graphics_demo();
     void log_demo();
+	void scheduler();
 }

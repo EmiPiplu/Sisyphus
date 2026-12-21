@@ -48,9 +48,6 @@
         movq %cr2, %rax
         pushq %rax
 
-        # Preserve the original interrupt frame address.
-        movq %rsp, %r12
-
         # Pass the interrupt frame to C++.
         movq %rsp, %rdi
 
@@ -59,8 +56,9 @@
 
         call sisyphus_interrupt_dispatch
 
-        # Restore the original stack pointer.
-        movq %r12, %rsp
+
+		# Restore the selected interrupt frame.
+		movq %rax, %rsp
 
         # Discard the saved CR2 value.
         addq $8, %rsp

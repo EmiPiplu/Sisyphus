@@ -10,33 +10,33 @@ void sisyphus_exception_handler(
 namespace x86_64::interrupts {
 
     struct Binding {
-
-        Handler handler;
-
-        ControllerOps controller;
-
-    };
+		Handler handler;
+		ControllerOps controller;
+		ResumeSelector resume;
+	};
 
     static Binding bindings[256] {};
 
     bool install(
-        uint8_t vector,
-        Handler handler,
-        ControllerOps controller
-    ) {
-        if (vector < 32 ||
-            !handler ||
-            bindings[vector].handler) {
-            return false;
-        }
+		uint8_t vector,
+		Handler handler,
+		ControllerOps controller,
+		ResumeSelector resume
+	) {
+		if (vector < 32 ||
+			!handler ||
+			bindings[vector].handler) {
+			return false;
+		}
 
-        bindings[vector] = {
-            handler,
-            controller
-        };
+		bindings[vector] = {
+			handler,
+			controller,
+			resume
+		};
 
-        return true;
-    }
+		return true;
+	}
 
     bool remove(uint8_t vector) {
         if (vector < 32 ||
@@ -49,50 +49,58 @@ namespace x86_64::interrupts {
         return true;
     }
 
-    void dispatch(const ExceptionFrame* frame) {
+    ExceptionFrame* dispatch(ExceptionFrame* frame) {
+		if (frame->vector < 32) {
+			sisyphus_exception_handler(frame);
+		}
 
-        // Architectural processor exceptions.
-        if (frame->vector < 32) {
-            sisyphus_exception_handler(frame);
-        }
+		if (frame->vector >= 256) {
+			kernel::panic(
+				"Invalid interrupt vector",
+				kernel::PanicCode::ProcessorException,
+				frame
+			);
+		}
 
-        if (frame->vector >= 256) {
-            kernel::panic(
-                "Invalid interrupt vector",
-                kernel::PanicCode::ProcessorException,
-                frame
-            );
-        }
+		const uint8_t vector =
+			static_cast<uint8_t>(frame->vector);
 
-        const uint8_t vector =
-            static_cast<uint8_t>(frame->vector);
+		const Binding binding = bindings[vector];
 
-        const Binding binding =
-            bindings[vector];
+		if (!binding.handler) {
+			kernel::panic(
+				"Unhandled interrupt",
+				kernel::PanicCode::ProcessorException,
+				frame
+			);
+		}
 
-        if (!binding.handler) {
-            kernel::panic(
-                "Unhandled interrupt",
-                kernel::PanicCode::ProcessorException,
-                frame
-            );
-        }
+		if (binding.controller.begin &&
+			!binding.controller.begin(vector)) {
+			return frame;
+		}
 
-        // Allow the interrupt controller to
-        // validate or reject this delivery.
-        if (binding.controller.begin &&
-            !binding.controller.begin(vector)) {
-            return;
-        }
+		binding.handler(*frame);
 
-        // Service the device.
-        binding.handler(*frame);
+		if (binding.controller.end) {
+			binding.controller.end(vector);
+		}
 
-        // Acknowledge the interrupt.
-        if (binding.controller.end) {
-            binding.controller.end(vector);
-        }
-    }
+		// The interrupt has been serviced and acknowledged.
+		// We may now choose a different execution context.
+		if (binding.resume) {
+			auto* next = binding.resume(frame);
+
+			if (!next) {
+				kernel::panic("Invalid resume frame");
+			}
+
+			return next;
+		}
+
+		// Resume the original thread.
+		return frame;
+	}
 
     // ======================================
     // Interrupt delivery self-test
@@ -218,8 +226,8 @@ namespace x86_64::interrupts {
 }
 
 extern "C"
-void sisyphus_interrupt_dispatch(
-    const x86_64::ExceptionFrame* frame
+x86_64::ExceptionFrame* sisyphus_interrupt_dispatch(
+    x86_64::ExceptionFrame* frame
 ) {
-    x86_64::interrupts::dispatch(frame);
+    return x86_64::interrupts::dispatch(frame);
 }

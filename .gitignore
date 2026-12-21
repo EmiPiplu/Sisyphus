@@ -7,3 +7,4 @@
 # Debugging artifacts
 *.log
 *.dump
+initrd/pci.ids

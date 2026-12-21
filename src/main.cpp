@@ -6,6 +6,7 @@
 #include "log.hpp"
 #include "tests/selftest.hpp"
 #include "panic.hpp"
+#include "sched/scheduler.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -51,6 +52,21 @@ if constexpr (config::RUN_LOG_DEMO) {
     }
 
 	kernel::init::timer_interrupts();
+
+	if (!kernel::scheduler::initialise()) {
+		kernel::panic(
+			"Failed to initialise scheduler"
+		);
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"Scheduler initialised"
+	);
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		selftest::scheduler();
+	}
 
 	KLog(
 		LogLevel::Debug,
