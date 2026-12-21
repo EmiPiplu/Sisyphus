@@ -16,4 +16,5 @@ namespace kernel::init {
 	void tsc();
 	void clocksource();
 	void timer_interrupts();
+	void rtc();
 }

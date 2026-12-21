@@ -28,6 +28,7 @@
 #include "arch/x86_64/hpet.hpp"
 #include "arch/x86_64/tsc.hpp"
 #include "time/clocksource.hpp"
+#include "arch/x86_64/rtc.hpp"
 
 namespace kernel::init {
 
@@ -1124,6 +1125,81 @@ void timer_interrupts() {
         "Periodic LAPIC timer armed (%u Hz)",
         frequency
     );
+}
+
+void rtc() {
+    if constexpr (config::RUN_SELF_TESTS) {
+        if (!x86_64::rtc::self_test()) {
+            panic("RTC decoder self-test failed");
+        }
+
+        KLog(
+            LogLevel::Ok,
+            "RTC decoder self-test PASSED"
+        );
+    }
+
+    x86_64::rtc::Reading reading {};
+
+    if (const char* error =
+            x86_64::rtc::read(reading)) {
+
+        KLog(
+            LogLevel::Warn,
+            "RTC unavailable: %s",
+            error
+        );
+
+        return;
+    }
+
+    const auto& dt = reading.date;
+
+    KLog(
+        LogLevel::Ok,
+        "CMOS RTC initialised"
+    );
+
+    KLog(
+        LogLevel::Info,
+        "RTC date/time: %04u-%02u-%02u "
+        "%02u:%02u:%02u",
+
+        unsigned(dt.year),
+        unsigned(dt.month),
+        unsigned(dt.day),
+
+        unsigned(dt.hour),
+        unsigned(dt.minute),
+        unsigned(dt.second)
+    );
+
+    KLog(
+        LogLevel::Info,
+        "RTC format: %s, %s",
+
+        reading.binary_mode
+            ? "Binary"
+            : "BCD",
+
+        reading.hour_24
+            ? "24-hour"
+            : "12-hour"
+    );
+
+    if (reading.century_register) {
+        KLog(
+            LogLevel::Info,
+            "RTC century register: 0x%02x",
+            unsigned(reading.century_register)
+        );
+    } else {
+        KLog(
+            LogLevel::Warn,
+            "RTC century not advertised; "
+            "assuming 2000-2099"
+        );
+    }
 }
 
 }

@@ -29,8 +29,9 @@ void kernel_main(const void* boot_info) {
 	kernel::init::timers(snapshot);
 	kernel::init::tsc();
 	kernel::init::clocksource();
+	kernel::init::rtc();
     
-if constexpr (config::RUN_LOG_DEMO) {
+	if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();
     }
 
