@@ -29,6 +29,7 @@
 #include "arch/x86_64/tsc.hpp"
 #include "time/clocksource.hpp"
 #include "arch/x86_64/rtc.hpp"
+#include "time/wallclock.hpp"
 
 namespace kernel::init {
 
@@ -1137,7 +1138,17 @@ void rtc() {
             LogLevel::Ok,
             "RTC decoder self-test PASSED"
         );
+		if (!time::wallclock::self_test()) {
+			panic("Wall-clock self-test failed");
+		}
+
+		KLog(
+			LogLevel::Ok,
+			"Wall-clock conversion self-test PASSED"
+		);
     }
+
+	
 
     x86_64::rtc::Reading reading {};
 
@@ -1200,6 +1211,27 @@ void rtc() {
             "assuming 2000-2099"
         );
     }
+
+	if (!time::wallclock::initialise(
+			reading.date,
+			reading.sampled_ns
+		)) {
+
+		KLog(
+			LogLevel::Warn,
+			"Wall clock unavailable"
+		);
+
+		return;
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"Wall clock initialised from RTC"
+	);
+
+	
+
 }
 
 }

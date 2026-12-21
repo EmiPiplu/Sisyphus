@@ -4,7 +4,9 @@
 
 namespace kernel::time {
 
-    struct DateTime {
+
+
+	struct DateTime {
         uint16_t year;
 
         uint8_t month;
@@ -14,6 +16,22 @@ namespace kernel::time {
         uint8_t minute;
         uint8_t second;
     };
+
+	inline constexpr uint64_t SECONDS_PER_DAY =
+		86'400;
+
+	inline constexpr uint64_t MAX_EPOCH_SECONDS =
+		253'402'300'799ull;
+
+	bool to_epoch_seconds(
+		const DateTime& dt,
+		uint64_t& out
+	);
+
+	bool from_epoch_seconds(
+		uint64_t seconds,
+		DateTime& out
+	);
 
     constexpr bool leap_year(uint16_t year) {
         return year % 4 == 0 &&

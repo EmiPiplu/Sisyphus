@@ -80,6 +80,8 @@ namespace x86_64 {
                     )
                 );
 
+				
+
                 last_heartbeat = now;
                 last_ticks = ticks;
             }
