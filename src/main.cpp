@@ -7,6 +7,7 @@
 #include "tests/selftest.hpp"
 #include "panic.hpp"
 #include "sched/scheduler.hpp"
+#include "graphics/statusbar.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -84,6 +85,20 @@ void kernel_main(const void* boot_info) {
 		selftest::preemption();
 
 		selftest::sleeping();
+	}
+
+	if (graphics::statusbar::available()) {
+		if (graphics::statusbar::start()) {
+			KLog(
+				LogLevel::Ok,
+				"Status bar clock thread started"
+			);
+		} else {
+			KLog(
+				LogLevel::Warn,
+				"Status bar clock unavailable"
+			);
+		}
 	}
 
 	KLog(

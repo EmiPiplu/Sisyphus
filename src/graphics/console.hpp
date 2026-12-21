@@ -6,7 +6,8 @@
 
 namespace graphics::console {
 
-    bool init();
+    bool init(uint32_t top_inset = 0);
+	uint32_t top_inset();
     bool available();
 
     uint32_t columns();

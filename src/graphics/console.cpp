@@ -48,6 +48,8 @@ namespace graphics::console {
     static uint32_t column = 0;
     static uint32_t row = 0;
 
+	static uint32_t top_pixels = 0;
+
     static bool wrap_pending = false;
 
     bool available() {
@@ -90,29 +92,42 @@ namespace graphics::console {
         };
     }
 
-    static void render_cell(uint32_t x, uint32_t y) {
-        const Cell& cell = cell_at(x, y);
+	uint32_t top_inset() {
+		return top_pixels;
+	}
 
-        if (cell.character == ' ') {
-            graphics::fill_rect(
-                x * cell_width,
-                y * cell_height,
-                cell_width,
-                cell_height,
-                cell.background
-            );
-        } else {
-            font::draw_char(
-                x * cell_width,
-                y * cell_height,
-                cell.character,
-                cell.foreground,
-                cell.background
-            );
-        }
-    }
+    static void render_cell(
+		uint32_t x,
+		uint32_t y
+	) {
+		const Cell& cell = cell_at(x, y);
 
-    bool init() {
+		const uint32_t pixel_x =
+			x * cell_width;
+
+		const uint32_t pixel_y =
+			top_pixels + y * cell_height;
+
+		if (cell.character == ' ') {
+			graphics::fill_rect(
+				pixel_x,
+				pixel_y,
+				cell_width,
+				cell_height,
+				cell.background
+			);
+		} else {
+			font::draw_char(
+				pixel_x,
+				pixel_y,
+				cell.character,
+				cell.foreground,
+				cell.background
+			);
+		}
+	}
+
+    bool init(uint32_t top_inset) {
         if (available() ||
             !graphics::available() ||
             !font::available()) {
@@ -122,15 +137,17 @@ namespace graphics::console {
         const uint32_t cw = font::width();
         const uint32_t ch = font::height();
 
-        if (!cw || !ch) {
-            return false;
-        }
+        if (!cw || !ch ||
+			top_inset >= graphics::height()) {
+
+			return false;
+		}
 
         const uint32_t cols =
             graphics::width() / cw;
 
         const uint32_t lines =
-            graphics::height() / ch;
+			(graphics::height() - top_inset) / ch;
 
         if (!cols || !lines ||
             size_t(lines) > SIZE_MAX / sizeof(Cell) / cols) {
@@ -156,6 +173,7 @@ namespace graphics::console {
 
         column_count = cols;
         row_count = lines;
+		top_pixels = top_inset;
 
         clear();
 
@@ -201,7 +219,15 @@ namespace graphics::console {
             cells[i] = blank();
         }
 
-        graphics::clear(background);
+        graphics::fill_rect(
+			0,
+			top_pixels,
+
+			graphics::width(),
+			graphics::height() - top_pixels,
+
+			background
+		);
 
         column = 0;
         row = 0;
@@ -235,14 +261,19 @@ namespace graphics::console {
             }
         }
 
-        graphics::fill_rect(
-            0,
-            (row_count - 1) * cell_height,
-            graphics::width(),
-            graphics::height()
-                - (row_count - 1) * cell_height,
-            background
-        );
+        const uint32_t bottom_y =
+			top_pixels +
+			(row_count - 1) * cell_height;
+
+		graphics::fill_rect(
+			0,
+			bottom_y,
+
+			graphics::width(),
+			graphics::height() - bottom_y,
+
+			background
+		);
     }
 
     static void newline() {

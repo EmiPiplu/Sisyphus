@@ -30,6 +30,7 @@
 #include "time/clocksource.hpp"
 #include "arch/x86_64/rtc.hpp"
 #include "time/wallclock.hpp"
+#include "graphics/statusbar.hpp"
 
 namespace kernel::init {
 
@@ -377,10 +378,21 @@ void display(const boot::BootSnapshot& snapshot) {
         selftest::graphics_demo();
     }
 
-    if (!graphics::console::init()) {
+    const uint32_t bar_height =
+		graphics::statusbar::preferred_height();
+
+	if (!graphics::console::init(bar_height)) {
         KLog(LogLevel::Warn, "Console unavailable; continuing serial-only");
         return;
     }
+	if (bar_height &&
+		!graphics::statusbar::initialise()) {
+
+		KLog(
+			LogLevel::Warn,
+			"Status bar unavailable"
+		);
+	}
     KLog(LogLevel::Ok, "Framebuffer console online (%ux%u cells)",
          graphics::console::columns(), graphics::console::rows());
 }
