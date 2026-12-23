@@ -1,5 +1,8 @@
 #include "serial.hpp"
 #include "io.hpp"
+#include "../../sync/output_guard.hpp"
+
+    
 
 namespace serial {
 
@@ -29,39 +32,64 @@ namespace serial {
         x86_64::out8(COM1 + 4, 0x03);
     }
 
-    void put(char c) {
-        for (unsigned i = 0; i < 100000; ++i) {
-            if (x86_64::in8(COM1 + 5) & 0x20) {
-                x86_64::out8(
-                    COM1,
-                    static_cast<uint8_t>(c)
-                );
+    namespace raw {
 
-                return;
+        void put(char c) {
+            for (unsigned i = 0; i < 100000; ++i) {
+                if (x86_64::in8(COM1 + 5) & 0x20) {
+                    x86_64::out8(
+                        COM1,
+                        static_cast<uint8_t>(c)
+                    );
+
+                    return;
+                }
+
+                asm volatile("pause");
             }
-
-            asm volatile("pause");
         }
+
+        void write(const char* text) {
+            while (*text) {
+                if (*text == '\n') {
+                    put('\r');
+                }
+
+                put(*text++);
+            }
+        }
+
+        void hex(uint64_t value) {
+            constexpr char digits[] =
+                "0123456789ABCDEF";
+
+            write("0x");
+
+            for (int shift = 60;
+                 shift >= 0;
+                 shift -= 4) {
+
+                put(digits[(value >> shift) & 0xF]);
+            }
+        }
+    }
+
+    void put(char c) {
+        kernel::output::Guard guard;
+
+        raw::put(c);
     }
 
     void write(const char* text) {
-        while (*text) {
-            if (*text == '\n') {
-                put('\r');
-            }
+        kernel::output::Guard guard;
 
-            put(*text++);
-        }
+        raw::write(text);
     }
 
     void hex(uint64_t value) {
-        constexpr char digits[] = "0123456789ABCDEF";
+        kernel::output::Guard guard;
 
-        write("0x");
-
-        for (int shift = 60; shift >= 0; shift -= 4) {
-            put(digits[(value >> shift) & 0xF]);
-        }
+        raw::hex(value);
     }
 
 }

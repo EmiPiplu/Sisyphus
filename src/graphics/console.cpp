@@ -1,4 +1,5 @@
-#include "console.hpp"
+#include "console_raw.hpp"
+#include "../sync/output_guard.hpp"
 #include "font.hpp"
 
 #include "../memory/heap.hpp"
@@ -14,7 +15,7 @@ inline void* operator new[](
     return address;
 }
 
-namespace graphics::console {
+namespace graphics::console::raw {
 
     
 
@@ -375,5 +376,89 @@ namespace graphics::console {
         }
     }
 
+
+}
+
+namespace graphics::console {
+
+    // Bootstrap operation, before AP startup.
+    bool init(uint32_t top_inset) {
+        return raw::init(top_inset);
+    }
+
+    bool available() {
+        kernel::output::Guard guard;
+        return raw::available();
+    }
+
+    uint32_t columns() {
+        kernel::output::Guard guard;
+        return raw::columns();
+    }
+
+    uint32_t rows() {
+        kernel::output::Guard guard;
+        return raw::rows();
+    }
+
+    uint32_t top_inset() {
+        kernel::output::Guard guard;
+        return raw::top_inset();
+    }
+
+    uint32_t cursor_x() {
+        kernel::output::Guard guard;
+        return raw::cursor_x();
+    }
+
+    uint32_t cursor_y() {
+        kernel::output::Guard guard;
+        return raw::cursor_y();
+    }
+
+    Color foreground_color() {
+        kernel::output::Guard guard;
+        return raw::foreground_color();
+    }
+
+    Color background_color() {
+        kernel::output::Guard guard;
+        return raw::background_color();
+    }
+
+    bool set_cursor(uint32_t x, uint32_t y) {
+        kernel::output::Guard guard;
+        return raw::set_cursor(x, y);
+    }
+
+    void set_colors(Color fg, Color bg) {
+        kernel::output::Guard guard;
+
+        raw::set_colors(fg, bg);
+    }
+
+    void reset_colors() {
+        kernel::output::Guard guard;
+
+        raw::reset_colors();
+    }
+
+    void clear() {
+        kernel::output::Guard guard;
+
+        raw::clear();
+    }
+
+    void put_char(char character) {
+        kernel::output::Guard guard;
+
+        raw::put_char(character);
+    }
+
+    void write(const char* text) {
+        kernel::output::Guard guard;
+
+        raw::write(text);
+    }
 
 }

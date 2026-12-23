@@ -1,6 +1,7 @@
 #include "log.hpp"
 #include "lib/printf.hpp"
-#include "graphics/console.hpp"
+#include "graphics/console_raw.hpp"
+#include "sync/output_guard.hpp"
 
 namespace kernel {
 
@@ -47,62 +48,66 @@ namespace kernel {
     }
 
     void set_log_level(LogLevel level) {
-        minimum_level = level;
-    }
+		output::Guard guard;
 
-    LogLevel get_log_level() {
-        return minimum_level;
-    }
+		minimum_level = level;
+	}
+
+	LogLevel get_log_level() {
+		output::Guard guard;
+
+		return minimum_level;
+	}
 
     void VKLog(
-        LogLevel level,
-        const char* format,
-        va_list args
-    ) {
-        if (priority(level) <
-            priority(minimum_level)) {
-            return;
-        }
+		LogLevel level,
+		const char* format,
+		va_list args
+	) {
+		output::Guard guard;
 
-        const LogStyle style =
-            style_for(level);
+		if (priority(level) < priority(minimum_level)) {
+			return;
+		}
 
-        const bool graphical =
-            graphics::console::available();
+		namespace console = graphics::console::raw;
 
-        graphics::Color old_fg {};
-        graphics::Color old_bg {};
+		const LogStyle style = style_for(level);
 
-        if (graphical) {
-            old_fg =
-                graphics::console::foreground_color();
+		const bool graphical = console::available();
 
-            old_bg =
-                graphics::console::background_color();
+		graphics::Color old_fg {};
+		graphics::Color old_bg {};
 
-            graphics::console::set_colors(
-                style.color,
-                old_bg
-            );
-        }
+		if (graphical) {
+			old_fg = console::foreground_color();
+			old_bg = console::background_color();
 
-        kernel::printf("%s", style.prefix);
+			console::set_colors(
+				style.color,
+				old_bg
+			);
+		}
 
-        if (graphical) {
-            graphics::console::set_colors(
-                old_fg,
-                old_bg
-            );
-        }
+		// Print the coloured prefix.
+		output::write_unlocked(style.prefix);
 
-        kernel::printf(" ");
+		// Restore the normal text colours.
+		if (graphical) {
+			console::set_colors(
+				old_fg,
+				old_bg
+			);
+		}
 
-        if (kernel::vprintf(format, args) < 0) {
-            kernel::printf(" [format error]");
-        }
+		output::write_unlocked(" ");
 
-        kernel::printf("\n");
-    }
+		if (output::vprintf_unlocked(format, args) < 0) {
+			output::write_unlocked(" [format error]");
+		}
+
+		output::write_unlocked("\n");
+	}
 
     void KLog(
         LogLevel level,

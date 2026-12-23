@@ -4,6 +4,19 @@
 
 namespace kernel {
 
+	namespace output {
+
+		// Caller must already hold output::Guard.
+
+		void write_unlocked(const char* text);
+
+		int vprintf_unlocked(
+			const char* format,
+			va_list args
+		) __attribute__((format(printf, 1, 0)));
+
+	}
+
     using OutputSink = void (*)(char, void*);
 
     int vformat(

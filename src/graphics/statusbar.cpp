@@ -1,5 +1,5 @@
 #include "statusbar.hpp"
-
+#include "../sync/output_guard.hpp"
 #include "console.hpp"
 #include "font.hpp"
 #include "framebuffer.hpp"
@@ -105,26 +105,23 @@ namespace graphics::statusbar {
             put_two(text + 17, date->second);
         }
 
-        for (uint32_t i = 0;
-             i < CLOCK_CHARS;
-             ++i) {
+        kernel::output::Guard guard;
 
-            if (text[i] == last_clock[i]) {
-                continue;
-            }
+		for (uint32_t i = 0; i < CLOCK_CHARS; ++i) {
+			if (text[i] == last_clock[i]) {
+				continue;
+			}
 
-            font::draw_char(
-                clock_x + i * font::width(),
-                PAD_Y,
+			font::draw_char(
+				clock_x + i * font::width(),
+				PAD_Y,
+				text[i],
+				CLOCK_FG,
+				BG
+			);
 
-                text[i],
-
-                CLOCK_FG,
-                BG
-            );
-
-            last_clock[i] = text[i];
-        }
+			last_clock[i] = text[i];
+		}
     }
     bool initialise() {
         if (ready || !console::available()) {

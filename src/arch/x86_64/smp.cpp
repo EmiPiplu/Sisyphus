@@ -1,6 +1,7 @@
 #include "smp.hpp"
 #include "apic.hpp"
 
+#include "../../log.hpp"
 #include "../../boot/interrupt_topology.hpp"
 #include "../../boot/boot_protocol.hpp"
 #include "paging.hpp"
@@ -620,6 +621,22 @@ namespace x86_64::smp {
 			)
 			&& rsp < stack_top(*context);
 
+		if constexpr (
+			config::RUN_SELF_TESTS &&
+			config::RUN_SMP_OUTPUT_TEST
+		) {
+			if (valid) {
+				const auto* cpu = percpu::current();
+
+				kernel::KLog(
+					kernel::LogLevel::Ok,
+					"Hello from CPU %u (APIC ID=%u)",
+					cpu->index,
+					cpu->apic_id
+				);
+			}
+		}
+
 		publish(
 			*context,
 			valid ? ApStage::Parked : ApStage::Failed
@@ -860,6 +877,17 @@ namespace x86_64::smp {
 				)) {
 				return finish(error);
 			}
+		}
+
+		if constexpr (
+			config::RUN_SELF_TESTS &&
+			config::RUN_SMP_OUTPUT_TEST
+		) {
+			kernel::KLog(
+				kernel::LogLevel::Debug,
+				"BSP awaiting CPU %u",
+				index
+			);
 		}
 
 		// Phase 3: wait for permanent kernel entry.

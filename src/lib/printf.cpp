@@ -6,6 +6,8 @@
 
 #include "../arch/x86_64/serial.hpp"
 #include "../graphics/console.hpp"
+#include "../graphics/console_raw.hpp"
+#include "../sync/output_guard.hpp"
 
 namespace kernel {
 
@@ -331,28 +333,53 @@ namespace kernel {
     }
 
     static void console_sink(char c, void*) {
-        if (c == '\n') {
-            serial::put('\r');
-        }
+		if (c == '\n') {
+			serial::raw::put('\r');
+		}
 
-        serial::put(c);
+		serial::raw::put(c);
 
-        if (graphics::console::available()) {
-            graphics::console::put_char(c);
-        }
-    }
+		if (graphics::console::raw::available()) {
+			graphics::console::raw::put_char(c);
+		}
+	}
 
-    int vprintf(
-        const char* format,
-        va_list args
-    ) {
-        return vformat(
-            console_sink,
-            nullptr,
-            format,
-            args
-        );
-    }
+	namespace output {
+
+		void write_unlocked(const char* text) {
+			while (*text) {
+				console_sink(
+					*text++,
+					nullptr
+				);
+			}
+		}
+
+		int vprintf_unlocked(
+			const char* format,
+			va_list args
+		) {
+			return vformat(
+				console_sink,
+				nullptr,
+				format,
+				args
+			);
+		}
+
+	}
+
+	int vprintf(
+		const char* format,
+		va_list args
+	) {
+		output::Guard guard;
+
+		return output::vprintf_unlocked(
+			format,
+			args
+		);
+	}
 
     int printf(const char* format, ...) {
         va_list args;

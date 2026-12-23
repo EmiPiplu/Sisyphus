@@ -44,52 +44,52 @@ namespace kernel {
             x86_64::read_cr4()
         };
 
-        serial::write("\n");
-        serial::write("========================================\n");
-        serial::write("              KERNEL PANIC              \n");
-        serial::write("========================================\n\n");
+        serial::raw::write("\n");
+        serial::raw::write("========================================\n");
+        serial::raw::write("              KERNEL PANIC              \n");
+        serial::raw::write("========================================\n\n");
 
-        serial::write("Stop code: ");
-        serial::hex(static_cast<uint32_t>(code));
-        serial::write("\n");
+        serial::raw::write("Stop code: ");
+        serial::raw::hex(static_cast<uint32_t>(code));
+        serial::raw::write("\n");
 
-        serial::write("Reason:    ");
-        serial::write(message);
-        serial::write("\n");
+        serial::raw::write("Reason:    ");
+        serial::raw::write(message);
+        serial::raw::write("\n");
 
-        serial::write("\nReported at:\n");
+        serial::raw::write("\nReported at:\n");
 
-        serial::write("  File:     ");
-        serial::write(file);
-        serial::write("\n");
+        serial::raw::write("  File:     ");
+        serial::raw::write(file);
+        serial::raw::write("\n");
 
-        serial::write("  Line:     ");
-        serial::hex(line);
-        serial::write("\n");
+        serial::raw::write("  Line:     ");
+        serial::raw::hex(line);
+        serial::raw::write("\n");
 
-        serial::write("  Function: ");
-        serial::write(function);
-        serial::write("\n");
+        serial::raw::write("  Function: ");
+        serial::raw::write(function);
+        serial::raw::write("\n");
 
         if (frame != nullptr) {
             x86_64::dump_exception(*frame);
         }
 
-        serial::write("\nLive control registers:\n");
+        serial::raw::write("\nLive control registers:\n");
 
-        serial::write("  CR0: ");
-        serial::hex(control.cr0);
-        serial::write("\n");
+        serial::raw::write("  CR0: ");
+        serial::raw::hex(control.cr0);
+        serial::raw::write("\n");
 
-        serial::write("  CR3: ");
-        serial::hex(control.cr3);
-        serial::write("\n");
+        serial::raw::write("  CR3: ");
+        serial::raw::hex(control.cr3);
+        serial::raw::write("\n");
 
-        serial::write("  CR4: ");
-        serial::hex(control.cr4);
-        serial::write("\n");
+        serial::raw::write("  CR4: ");
+        serial::raw::hex(control.cr4);
+        serial::raw::write("\n");
 
-        serial::write("\nSystem halted.\n");
+        serial::raw::write("\nSystem halted.\n");
 
         // Attempt graphical rendering only after emitting
         // the complete serial diagnostic report.

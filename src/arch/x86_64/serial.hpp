@@ -10,4 +10,10 @@ namespace serial {
     void write(const char* text);
     void hex(uint64_t value);
 
+	namespace raw {
+		void put(char c);
+		void write(const char* text);
+		void hex(uint64_t value);
+	}
+	
 }
