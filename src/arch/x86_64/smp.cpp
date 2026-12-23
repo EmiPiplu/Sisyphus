@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include "../../sync/spinlock.hpp"
 #include "../../config.hpp"
+#include "../../panic.hpp"
 
 extern "C" {
     extern const uint8_t ap_trampoline_start[];
@@ -169,6 +170,7 @@ namespace x86_64::smp {
 		bool gs_verified;
 
 		bool lock_probe_ok;
+		bool memory_probe_ok;
 
 		uint64_t gdt[5];
 		ApTss tss;
@@ -527,6 +529,116 @@ namespace x86_64::smp {
 		return nullptr;
 	}
 
+	struct MemoryProbe {
+		static constexpr unsigned COUNT = 4;
+
+		uint64_t pages[COUNT] {};
+		void* blocks[COUNT] {};
+
+		uint64_t tag = 0;
+
+		bool acquire(uint64_t value) {
+			tag = value;
+
+			for (unsigned i = 0; i < COUNT; ++i) {
+				if (!memory::physical::allocate_page(
+						pages[i]
+					)) {
+					return false;
+				}
+
+				auto* page =
+					reinterpret_cast<volatile uint64_t*>(
+						paging::DIRECT_MAP_OFFSET + pages[i]
+					);
+
+				page[0] = tag ^ i;
+				page[511] = ~(tag ^ i);
+
+				blocks[i] =
+					memory::heap::allocate(64 * (i + 1));
+
+				if (!blocks[i]) {
+					return false;
+				}
+
+				auto* block =
+					static_cast<volatile uint64_t*>(blocks[i]);
+
+				block[0] = ~(tag ^ i);
+				block[7] = tag ^ i;
+			}
+
+			return true;
+		}
+
+		bool finish() {
+			bool ok = true;
+
+			// Verify all allocations before releasing any.
+			for (unsigned i = 0; i < COUNT; ++i) {
+				if (pages[i]) {
+					auto* page =
+						reinterpret_cast<volatile uint64_t*>(
+							paging::DIRECT_MAP_OFFSET + pages[i]
+						);
+
+					if (page[0] != (tag ^ i) ||
+						page[511] != ~(tag ^ i)) {
+						ok = false;
+					}
+				}
+
+				if (blocks[i]) {
+					auto* block =
+						static_cast<volatile uint64_t*>(
+							blocks[i]
+						);
+
+					if (block[0] != ~(tag ^ i) ||
+						block[7] != (tag ^ i)) {
+						ok = false;
+					}
+				}
+			}
+
+			// Release everything, including partially acquired batches.
+			for (unsigned i = 0; i < COUNT; ++i) {
+				if (blocks[i] &&
+					!memory::heap::release(blocks[i])) {
+					ok = false;
+				}
+
+				if (pages[i] &&
+					!memory::physical::free_page(pages[i])) {
+					ok = false;
+				}
+			}
+
+			return ok;
+		}
+	};
+
+	static bool memory_probe(uint32_t cpu) {
+		for (uint64_t round = 0; round < 32; ++round) {
+			MemoryProbe probe {};
+
+			const bool acquired = probe.acquire(
+				0xC0DE000000000000ull
+				| (uint64_t(cpu) << 32)
+				| (round << 8)
+			);
+
+			const bool intact = probe.finish();
+
+			if (!acquired || !intact) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
 	extern "C" [[noreturn]] void ap_kernel_entry(
 		ApContext* context,
 		uint64_t kernel_cr3
@@ -620,6 +732,11 @@ namespace x86_64::smp {
 				context->stack
 			)
 			&& rsp < stack_top(*context);
+
+		if constexpr (config::RUN_SELF_TESTS) {
+			context->memory_probe_ok =
+				valid && memory_probe(context->index);
+		}
 
 		if constexpr (
 			config::RUN_SELF_TESTS &&
@@ -744,6 +861,12 @@ namespace x86_64::smp {
 			prepare_context(*contexts[i]);
 		}
 
+		if (!memory::heap::reserve_available(
+				2 * 1024 * 1024
+			)) {
+			return "No heap reserve for SMP";
+		}
+
 		if (const char* error = paging::create_ap_bootstrap(
 				trampoline.physical,
 				trampoline.bootstrap_cr3,
@@ -804,6 +927,8 @@ namespace x86_64::smp {
 
 				report.lock_probe_ok =
 					contexts[index]->lock_probe_ok;
+				report.memory_probe_ok =
+ 			    	contexts[index]->memory_probe_ok;
 			}
 
 			return error;
@@ -822,6 +947,9 @@ namespace x86_64::smp {
 			__ATOMIC_RELEASE
 		);
 
+		// No shared page-table modifications once AP startup begins.
+		paging::seal_mutations();
+		
 		// Do not allow trampoline reuse until the
 		// selected AP has confirmed its startup.
 		startup_blocked = true;
@@ -862,6 +990,12 @@ namespace x86_64::smp {
 
 		if (first == WaitResult::ClockError) {
 			return finish("First SIPI wait failed");
+		}
+
+		if constexpr (config::RUN_SELF_TESTS) {
+			if (!memory_probe(0)) {
+				kernel::panic("BSP allocator probe failed");
+			}
 		}
 
 		// Only send a second SIPI if there is still
@@ -963,11 +1097,53 @@ namespace x86_64::smp {
 		}
 
 		if constexpr (config::RUN_SELF_TESTS) {
-			kernel::sync::IrqSpinGuard guard(
-				startup_probe_lock
-			);
+			const auto free_before =
+				memory::physical::free_pages();
 
-			return start_ap_impl(index, report);
+			const auto mapped_before =
+				memory::heap::mapped_bytes();
+
+			MemoryProbe anchor {};
+
+			if (!anchor.acquire(0xA11C000000000000ull)) {
+				anchor.finish();
+
+				kernel::panic("BSP allocator anchor failed");
+			}
+
+			const char* error;
+
+			{
+				// Only the dedicated startup probe lock is held.
+				// Never hold allocator locks while waiting for an AP.
+				kernel::sync::IrqSpinGuard guard(
+					startup_probe_lock
+				);
+
+				error = start_ap_impl(index, report);
+			}
+
+			// If an AP might still be executing, leave its test
+			// environment alone.
+			if (report.sipis &&
+				report.stage != ApStage::Parked &&
+				report.stage != ApStage::Failed) {
+
+				return error;
+			}
+
+			const bool intact = anchor.finish();
+
+			if (!intact ||
+				memory::physical::free_pages() != free_before ||
+				memory::heap::mapped_bytes() != mapped_before ||
+				(report.stage == ApStage::Parked &&
+					!report.memory_probe_ok)) {
+
+				kernel::panic("Cross-CPU allocator probe failed");
+			}
+
+			return error;
 		}
 
 		return start_ap_impl(index, report);

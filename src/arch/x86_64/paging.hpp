@@ -8,6 +8,9 @@ namespace boot {
 
 namespace x86_64::paging {
 
+	inline constexpr uint64_t DIRECT_MAP_OFFSET =
+	    0xFFFF800000000000ull;
+
     struct Translation {
 		uint64_t physical;
 		uint64_t page_size;
@@ -60,4 +63,9 @@ namespace x86_64::paging {
 		uint64_t& kernel_cr3
 	);
 
+	// BSP-only transition before any AP is started.
+	// Temporary restriction until TLB shootdowns exist.
+	void seal_mutations();
+
+	bool mutations_sealed();
 }

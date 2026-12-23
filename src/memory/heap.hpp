@@ -13,4 +13,7 @@ namespace memory::heap {
 
     size_t mapped_bytes();
 
+	// Reserve a contiguous free block before SMP startup.
+	bool reserve_available(size_t size);
+
 }

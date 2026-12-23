@@ -1,28 +1,7 @@
-/*
- * Initial kernel heap allocator.
- *
- * TODO:
- * - SMP-safe synchronisation.
- * - More efficient free-block lookup.
- * - Heap shrinking and page reclamation.
- * - Allocation poisoning and corruption detection.
- * - Allocation statistics.
- * - Arbitrary alignment support.
- * - Reallocation and zeroed allocations.
- * - C++ new/delete integration.
- *
- * Current limitations:
- * - Single processor.
- * - First-fit linear search.
- * - 16-byte alignment.
- * - Fixed 64 MiB virtual capacity.
- * - Retains mapped pages for reuse.
- * - Not safe for interrupt-context allocations.
- */
 
 #include "heap.hpp"
 #include "physical.hpp"
-
+#include "../sync/spinlock.hpp"
 #include "../arch/x86_64/paging.hpp"
 #include "../panic.hpp"
 
@@ -35,6 +14,8 @@ inline void* operator new(
 }
 
 namespace memory::heap {
+
+	static constinit kernel::sync::SpinLock heap_lock;
 
     static constexpr size_t ALIGNMENT = 16;
     static constexpr size_t PAGE_SIZE = 4096;
@@ -124,6 +105,9 @@ namespace memory::heap {
     }
 
     static bool grow(size_t size) {
+		if (x86_64::paging::mutations_sealed()) {
+			return false;
+		}
         Block* last = head;
 
         while (last && last->next) {
@@ -215,6 +199,7 @@ namespace memory::heap {
     }
 
     bool init() {
+		kernel::sync::IrqSpinGuard guard(heap_lock);
         if (ready) {
             return false;
         }
@@ -224,7 +209,31 @@ namespace memory::heap {
         return ready;
     }
 
+	bool reserve_available(size_t size) {
+		kernel::sync::IrqSpinGuard guard(heap_lock);
+
+		if (!ready || !size ||
+			size > HEAP_CAPACITY - sizeof(Block)) {
+			return false;
+		}
+
+		size = (size + ALIGNMENT - 1)
+			& ~(ALIGNMENT - 1);
+
+		for (Block* block = head;
+			block;
+			block = block->next) {
+
+			if (block->free && block->size >= size) {
+				return true;
+			}
+		}
+
+		return grow(size);
+	}
+
     void* allocate(size_t size) {
+		kernel::sync::IrqSpinGuard guard(heap_lock);
         if (!ready ||
             size == 0 ||
             size > HEAP_CAPACITY - sizeof(Block)) {
@@ -258,6 +267,7 @@ namespace memory::heap {
     }
 
     bool release(void* pointer) {
+		kernel::sync::IrqSpinGuard guard(heap_lock);
         if (!pointer) {
             return true;
         }
@@ -295,6 +305,7 @@ namespace memory::heap {
     }
 
     size_t mapped_bytes() {
+		kernel::sync::IrqSpinGuard guard(heap_lock);
         return heap_end - HEAP_BASE;
     }
 

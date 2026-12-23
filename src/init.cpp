@@ -1296,6 +1296,13 @@ void smp_startup() {
             break;
         }
 
+		if constexpr (config::RUN_SELF_TESTS) {
+			KLog(
+				LogLevel::Ok,
+				"  Cross-CPU allocator probe PASSED"
+			);
+		}
+
         ++online;
 
         KLog(

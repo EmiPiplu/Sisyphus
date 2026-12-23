@@ -1,5 +1,5 @@
 #include "physical.hpp"
-
+#include "../sync/spinlock.hpp"
 #include "../boot/boot_snapshot.hpp"
 #include "../boot/boot_protocol.hpp"
 
@@ -7,7 +7,7 @@
 
 namespace memory::physical {
 
-	
+	static constinit kernel::sync::SpinLock allocator_lock;
 
     static constexpr uint64_t PHYSICAL_LIMIT =
         16ull * 1024 * 1024 * 1024;
@@ -125,6 +125,7 @@ namespace memory::physical {
 
     bool init(const boot::BootSnapshot& snapshot) {
         using namespace boot;
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
 
         if (started) {
             return false;
@@ -244,6 +245,7 @@ namespace memory::physical {
 		uint64_t exclusive_limit,
 		uint64_t& physical
 	) {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
 		if (!ready || !available_pages) {
 			return false;
 		}
@@ -291,6 +293,7 @@ namespace memory::physical {
 	}
 
 	bool allocate_low_page(uint64_t& physical) {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
 		if (!ready || !available_low_pages) {
 			return false;
 		}
@@ -319,6 +322,7 @@ namespace memory::physical {
 	}
 
     bool is_allocated(uint64_t physical) {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
         if (!ready ||
             physical >= PHYSICAL_LIMIT ||
             (physical & (PAGE_SIZE - 1))) {
@@ -332,6 +336,7 @@ namespace memory::physical {
     }
 
     bool free_page(uint64_t physical) {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
         if (!ready ||
             physical >= PHYSICAL_LIMIT ||
             (physical & (PAGE_SIZE - 1))) {
@@ -357,10 +362,12 @@ namespace memory::physical {
     }
 
 	uint64_t free_low_pages() {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
 		return available_low_pages;
 	}
 
     uint64_t free_pages() {
+		kernel::sync::IrqSpinGuard guard(allocator_lock);
         return available_pages;
     }
 

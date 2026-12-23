@@ -14,9 +14,6 @@
 
 namespace x86_64::paging {
 
-    static constexpr uint64_t DIRECT_MAP_OFFSET =
-        0xFFFF800000000000ull;
-
     static constexpr uint64_t DIRECT_MAP_SIZE =
         0x0000400000000000ull;
 
@@ -39,6 +36,23 @@ namespace x86_64::paging {
     };
 
     static_assert(sizeof(PageTable) == 4096);
+
+	static bool sealed = false;
+
+	void seal_mutations() {
+		__atomic_store_n(
+			&sealed,
+			true,
+			__ATOMIC_RELEASE
+		);
+	}
+
+	bool mutations_sealed() {
+		return __atomic_load_n(
+			&sealed,
+			__ATOMIC_ACQUIRE
+		);
+	}
 
     static volatile PageTable* physical_table(
         uint64_t physical
@@ -164,6 +178,9 @@ namespace x86_64::paging {
 		uint64_t& bootstrap_cr3,
 		uint64_t& kernel_cr3
 	) {
+		if (mutations_sealed()) {
+			return "Paging mutations sealed";
+		}
 		namespace phys = memory::physical;
 
 		if (bootstrap_cr3 ||
@@ -431,6 +448,9 @@ namespace x86_64::paging {
         uint64_t virtual_address,
         uint64_t physical
     ) {
+		if (mutations_sealed()) {
+			return false;
+		}
         if (virtual_address < KERNEL_DYNAMIC_BASE ||
             virtual_address >= KERNEL_DYNAMIC_END ||
             (virtual_address & 0xFFF) ||
@@ -553,6 +573,9 @@ namespace x86_64::paging {
 		uint64_t physical,
 		uint64_t& virtual_address
 	) {
+		if (mutations_sealed()) {
+			return false;
+		}
 		const unsigned bits =
 			snapshot.paging.payload[28];
 
@@ -694,6 +717,10 @@ namespace x86_64::paging {
         uint64_t virtual_address,
         uint64_t& physical
     ) {
+
+		if (mutations_sealed()) {
+			return false;
+		}
         if (virtual_address < KERNEL_DYNAMIC_BASE ||
             virtual_address >= KERNEL_DYNAMIC_END ||
             (virtual_address & 0xFFF)) {
@@ -806,6 +833,9 @@ namespace x86_64::paging {
     }
 
     bool retire_lower_half() {
+		if (mutations_sealed()) {
+			return false;
+		}
         const uint64_t cr4 = read_cr4();
 
         constexpr uint64_t LA57 = 1ull << 12;

@@ -86,6 +86,7 @@ namespace x86_64::smp {
 		uint32_t sipis = 0;
 		bool gs_verified = false;
 		bool lock_probe_ok = false;
+		bool memory_probe_ok = false;
 	};
 
 	const char* start_ap(
