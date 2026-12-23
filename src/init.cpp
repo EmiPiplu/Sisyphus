@@ -19,6 +19,7 @@
 #include "arch/x86_64/interrupts.hpp"
 #include "boot/interrupt_topology.hpp"
 #include "arch/x86_64/registers.hpp"
+#include "arch/x86_64/percpu.hpp"
 #include "boot/boot_protocol.hpp"
 #include "arch/x86_64/apic.hpp"
 #include "arch/x86_64/pic.hpp"
@@ -31,6 +32,7 @@
 #include "arch/x86_64/rtc.hpp"
 #include "time/wallclock.hpp"
 #include "graphics/statusbar.hpp"
+#include "arch/x86_64/smp.hpp"
 
 namespace kernel::init {
 
@@ -282,6 +284,25 @@ void cpu() {
         kernel::LogLevel::Ok,
         "Interrupt dispatch self-test PASSED"
     );
+
+	namespace percpu = x86_64::percpu;
+
+	if (!percpu::prepare(
+			0,
+			x86_64::apic::initial_id()
+		) ||
+		!percpu::activate(0)) {
+
+		panic("Failed to initialise BSP per-CPU state");
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"CPU %u per-CPU GS verified (APIC ID=%u)",
+		percpu::current()->index,
+		percpu::current()->apic_id
+	);
+
 
 }
 
@@ -905,6 +926,101 @@ void platform(const boot::BootSnapshot& snapshot) {
 		"Local APIC configuration verified"
 	);
 
+	if (const char* smp_error =
+			x86_64::smp::discover(topology, info)) {
+
+		KLog(
+			LogLevel::Warn,
+			"SMP unavailable: %s",
+			smp_error
+		);
+
+	} else {
+		const uint32_t total =
+			x86_64::smp::count();
+
+		for (uint32_t i = 0; i < total; ++i) {
+			const auto* cpu =
+				x86_64::smp::processor_at(i);
+
+			KLog(
+				LogLevel::Info,
+				"CPU %u: APIC ID=%u, ACPI UID=%u [%s, %s]",
+				i,
+				cpu->apic_id,
+				cpu->acpi_uid,
+				i == 0 ? "BSP" : "AP",
+				cpu->state == x86_64::smp::State::Online
+					? "online" : "offline"
+			);
+		}
+
+		KLog(
+			LogLevel::Ok,
+			"SMP discovery complete: 1/%u CPUs online",
+			total
+		);
+
+		if (total > 1) {
+			KLog(
+				LogLevel::Info,
+				"Free low-memory pages: %llu",
+				static_cast<unsigned long long>(
+					::memory::physical::free_low_pages()
+				)
+			);
+
+			if (const char* error =
+					x86_64::smp::prepare_trampoline(snapshot)) {
+
+				KLog(
+					LogLevel::Warn,
+					"SMP trampoline: %s",
+					error
+				);
+
+			} else {
+				const auto* page =
+					x86_64::smp::trampoline_page();
+
+				KLog(
+					LogLevel::Ok,
+					"SMP trampoline page reserved: "
+					"phys=%016llx virt=%016llx",
+					static_cast<unsigned long long>(
+						page->physical
+					),
+					static_cast<unsigned long long>(
+						page->virtual_address
+					)
+				);
+
+				KLog(
+					LogLevel::Info,
+					"Trampoline SIPI vector: 0x%02x",
+					static_cast<unsigned>(
+						page->physical >> 12
+					)
+				);
+
+				KLog(
+					LogLevel::Ok,
+					"Trampoline image: %u bytes, marker offset=0x%x",
+					page->image_size,
+					page->marker_offset
+				);
+
+				KLog(
+					LogLevel::Info,
+					"Trampoline marker initialised to zero"
+				);
+
+
+			}
+		}
+
+	}
+
 	if constexpr (config::RUN_SELF_TESTS) {
 		const uint64_t before =
 			x86_64::apic::spurious_interrupt_count();
@@ -1027,6 +1143,178 @@ void platform(const boot::BootSnapshot& snapshot) {
 	);
 }
 
+void smp_paging() {
+    if (!x86_64::smp::trampoline_page()) {
+        return;
+    }
+
+    if (const char* error =
+            x86_64::smp::prepare_paging()) {
+
+        KLog(
+            LogLevel::Warn,
+            "AP bootstrap paging: %s",
+            error
+        );
+
+        return;
+    }
+
+    const auto* page =
+        x86_64::smp::trampoline_page();
+
+    KLog(
+        LogLevel::Info,
+        "Kernel CR3: %016llx",
+        static_cast<unsigned long long>(
+            page->kernel_cr3
+        )
+    );
+
+    KLog(
+        LogLevel::Info,
+        "AP bootstrap CR3: %016llx",
+        static_cast<unsigned long long>(
+            page->bootstrap_cr3
+        )
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "AP bootstrap identity mapping verified"
+    );
+
+    KLog(
+		LogLevel::Ok,
+		"AP startup parameters verified at offset 0x%x",
+		page->parameter_offset
+	);
+
+	KLog(
+		LogLevel::Ok,
+		"Permanent AP contexts prepared: %u",
+		x86_64::smp::count() - 1
+	);
+
+	KLog(
+		LogLevel::Info,
+		"CPU 1 handoff prepared"
+	);
+}
+
+void smp_startup() {
+    namespace smp = x86_64::smp;
+
+    const uint32_t total = smp::count();
+
+    if (total < 2) {
+        return;
+    }
+
+    const auto* page = smp::trampoline_page();
+
+    if (!page || !page->parameters_ready) {
+        KLog(
+            LogLevel::Warn,
+            "SMP startup skipped: trampoline not ready"
+        );
+
+        return;
+    }
+
+    uint32_t online = 1;
+
+    for (uint32_t i = 1; i < total; ++i) {
+        const auto* cpu = smp::processor_at(i);
+
+        KLog(
+            LogLevel::Info,
+            "Starting CPU %u (APIC ID=%u)",
+            i,
+            cpu->apic_id
+        );
+
+        smp::StartupReport report {};
+
+        const char* error = smp::start_ap(
+            i,
+            report
+        );
+
+        KLog(
+            LogLevel::Debug,
+            "  SIPIs=%u, marker=0x%08x (%s), stage=%s",
+            report.sipis,
+            report.marker,
+            smp::marker_name(report.marker),
+            smp::stage_name(report.stage)
+        );
+
+        if (report.observed_id != UINT32_MAX) {
+            KLog(
+                LogLevel::Debug,
+                "  Observed APIC ID=%u",
+                report.observed_id
+            );
+        }
+
+		if (report.stage == smp::ApStage::Parked ||
+			report.stage == smp::ApStage::Failed) {
+
+			KLog(
+				LogLevel::Debug,
+				"  Per-CPU GS: %s",
+				report.gs_verified
+					? "verified"
+					: "FAILED"
+			);
+
+			if constexpr (config::RUN_SELF_TESTS) {
+				KLog(
+					LogLevel::Debug,
+					"  Cross-CPU try-lock: %s",
+					report.lock_probe_ok
+						? "PASSED"
+						: "FAILED"
+				);
+			}
+		}
+
+        if (error) {
+            KLog(
+                LogLevel::Warn,
+                "CPU %u startup failed: %s",
+                i,
+                error
+            );
+
+            KLog(
+                LogLevel::Warn,
+                "Stopping AP startup; trampoline retained"
+            );
+
+            break;
+        }
+
+        ++online;
+
+        KLog(
+            LogLevel::Ok,
+            "CPU %u online (parked)",
+            i
+        );
+    }
+
+    KLog(
+        online == total
+            ? LogLevel::Ok
+            : LogLevel::Warn,
+        "SMP bringup complete: %u/%u CPUs online",
+        online,
+        total
+    );
+}
+
 void acpi_tables(const boot::BootSnapshot& snapshot) {
     const char* error =
         ::acpi::initialise(snapshot);
@@ -1125,6 +1413,10 @@ void timer_interrupts() {
         LogLevel::Ok,
         "LAPIC interrupt acknowledgement verified"
     );
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		selftest::spinlocks();
+	}
 
     constexpr uint32_t frequency = 100;
 

@@ -1,0 +1,99 @@
+#pragma once
+
+#include <stdint.h>
+
+namespace boot {
+    struct InterruptTopology;
+    struct BootSnapshot;
+}
+
+namespace x86_64::apic {
+    struct Info;
+}
+
+namespace x86_64::smp {
+
+	
+
+
+	const char* marker_name(uint32_t marker);
+
+    inline constexpr uint32_t MAX_PROCESSORS = 1024;
+
+    enum class State : uint8_t {
+        Offline,
+        Online
+    };
+
+    struct Processor {
+        uint32_t apic_id;
+        uint32_t acpi_uid;
+        State state;
+    };
+
+    // Call once, on the BSP, with a validated topology.
+    const char* discover(
+        const boot::InterruptTopology& topology,
+        const apic::Info& local
+    );
+
+    uint32_t count();
+
+    // Index zero is always the BSP.
+    const Processor* processor_at(uint32_t index);
+
+	struct TrampolinePage {
+		uint64_t physical;
+		uint64_t virtual_address;
+
+		uint32_t image_size;
+		uint32_t marker_offset;
+		uint32_t parameter_offset;
+
+		uint64_t bootstrap_cr3 = 0;
+		uint64_t kernel_cr3 = 0;
+
+		bool parameters_ready = false;
+	};
+
+	const char* prepare_paging();
+
+	enum class ApStage : uint32_t {
+		NotPrepared,
+		Prepared,
+		Entered,
+		Parked,
+		Failed
+	};
+
+	// BSP only. The trampoline must not be reused
+	// until the previous AP has parked.
+	const char* prepare_ap(uint32_t index);
+
+	ApStage ap_stage(uint32_t index);
+
+	const char* prepare_trampoline(
+		const boot::BootSnapshot& snapshot
+	);
+
+	const TrampolinePage* trampoline_page();
+
+	struct StartupReport {
+		ApStage stage = ApStage::NotPrepared;
+
+		uint32_t marker = 0;
+		uint32_t observed_id = UINT32_MAX;
+		uint32_t sipis = 0;
+		bool gs_verified = false;
+		bool lock_probe_ok = false;
+	};
+
+	const char* start_ap(
+		uint32_t index,
+		StartupReport& report
+	);
+
+	const char* stage_name(ApStage stage);
+
+
+}

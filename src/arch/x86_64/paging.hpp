@@ -54,4 +54,10 @@ namespace x86_64::paging {
 
     bool retire_lower_half();
 
+	const char* create_ap_bootstrap(
+		uint64_t trampoline_physical,
+		uint64_t& bootstrap_cr3,
+		uint64_t& kernel_cr3
+	);
+
 }

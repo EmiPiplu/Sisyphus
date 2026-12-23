@@ -85,4 +85,15 @@ namespace x86_64::apic {
 
 	uint64_t timer_interrupt_count();
 
+	// Initial hardware APIC ID of the executing CPU.
+	uint32_t initial_id();
+
+	// BSP only, with interrupts disabled.
+	const char* send_init(uint32_t destination);
+
+	const char* send_startup(
+		uint32_t destination,
+		uint8_t vector
+	);
+
 }

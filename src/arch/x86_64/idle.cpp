@@ -64,7 +64,7 @@ namespace x86_64 {
 
                 const uint64_t ticks =
                     apic::timer_interrupt_count();
-
+					/*
                 KLog(
                     LogLevel::Debug,
                     "Heartbeat: uptime=%llu ms, "
@@ -80,7 +80,7 @@ namespace x86_64 {
                     )
                 );
 
-				
+				*/
 
                 last_heartbeat = now;
                 last_ticks = ticks;

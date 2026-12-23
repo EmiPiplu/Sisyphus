@@ -20,4 +20,13 @@ namespace memory::physical {
 
     bool is_allocated(uint64_t physical);
 
+	bool allocate_low_page(uint64_t& physical);
+
+	uint64_t free_low_pages();
+
+	bool allocate_page_below(
+		uint64_t exclusive_limit,
+		uint64_t& physical
+	);
+
 }

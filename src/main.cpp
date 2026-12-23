@@ -31,6 +31,8 @@ void kernel_main(const void* boot_info) {
 	kernel::init::tsc();
 	kernel::init::clocksource();
 	kernel::init::rtc();
+	kernel::init::smp_paging();
+	kernel::init::smp_startup();
     
 	if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();

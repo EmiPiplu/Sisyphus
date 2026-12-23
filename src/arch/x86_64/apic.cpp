@@ -100,6 +100,40 @@ namespace x86_64::apic {
 		return r;
 	}
 
+	uint32_t initial_id() {
+		const uint32_t maximum = cpuid(0).eax;
+
+		// Extended topology enumeration.
+		if (maximum >= 0x1F) {
+			const auto r = cpuid(0x1F);
+
+			if ((r.ebx & 0xFFFF) &&
+				((r.ecx >> 8) & 0xFF)) {
+				return r.edx;
+			}
+		}
+
+		// Older topology enumeration.
+		if (maximum >= 0x0B) {
+			const auto r = cpuid(0x0B);
+
+			if ((r.ebx & 0xFFFF) &&
+				((r.ecx >> 8) & 0xFF)) {
+				return r.edx;
+			}
+		}
+
+		// AMD topology extensions.
+		if (cpuid(0x80000000).eax >= 0x8000001E &&
+			(cpuid(0x80000001).ecx & (1u << 22))) {
+
+			return cpuid(0x8000001E).eax;
+		}
+
+		// Legacy 8-bit initial APIC ID.
+		return cpuid(1).ebx >> 24;
+	}
+
 	static uint32_t read_register(
 		Mode mode,
 		uint64_t base,
@@ -857,6 +891,129 @@ namespace x86_64::apic {
 		);
 
 		return (flags & (1ull << 9)) == 0;
+	}
+
+	static constexpr uint32_t REG_ICR_LOW  = 0x300;
+	static constexpr uint32_t REG_ICR_HIGH = 0x310;
+
+	static constexpr uint32_t ICR_PENDING = 1u << 12;
+	static constexpr uint32_t ICR_ASSERT  = 1u << 14;
+
+	static constexpr uint32_t ICR_INIT    = 5u << 8;
+	static constexpr uint32_t ICR_STARTUP = 6u << 8;
+
+	static bool wait_icr_idle() {
+		namespace time = kernel::time;
+
+		const auto start = time::monotonic_ns();
+
+		for (uint32_t i = 0; i < 20'000'000; ++i) {
+			if (!(read(REG_ICR_LOW) & ICR_PENDING)) {
+				return true;
+			}
+
+			const auto now = time::monotonic_ns();
+
+			if (!time::healthy() ||
+				now - start >= 100'000'000ull) {
+				return false;
+			}
+
+			asm volatile("pause" ::: "memory");
+		}
+
+		return false;
+	}
+
+	static const char* send_boot_ipi(
+		uint32_t destination,
+		uint32_t command
+	) {
+		const uint64_t base = read_msr(APIC_BASE_MSR);
+
+		if (!interrupts_disabled() ||
+			!(base & BSP) ||
+			!(base & APIC_ENABLE) ||
+			active_mode == Mode::Disabled ||
+			((base & X2APIC_ENABLE) != 0) !=
+				(active_mode == Mode::X2Apic)) {
+
+			return "Startup IPI requires BSP LAPIC with IF clear";
+		}
+
+		if (!kernel::time::healthy()) {
+			return "Startup IPI requires a healthy clock";
+		}
+
+		if (!(read(REG_SVR) & (1u << 8))) {
+			return "BSP LAPIC is not software enabled";
+		}
+
+		const uint32_t raw_id = read(REG_ID);
+
+		const uint32_t self_id =
+			active_mode == Mode::X2Apic
+				? raw_id
+				: raw_id >> 24;
+
+		// Reject self-delivery and broadcast destinations.
+		if (destination == self_id ||
+			destination == UINT32_MAX ||
+			(active_mode == Mode::XApic &&
+				destination >= 0xFF)) {
+
+			return "Invalid physical APIC destination";
+		}
+
+		if (active_mode == Mode::X2Apic) {
+			asm volatile(
+				"mfence; lfence"
+				::: "memory"
+			);
+
+			write_msr(
+				0x830,
+				(uint64_t(destination) << 32) | command
+			);
+
+			return nullptr;
+		}
+
+		if (!wait_icr_idle()) {
+			return "LAPIC ICR busy before send";
+		}
+
+		asm volatile("mfence" ::: "memory");
+
+		write(REG_ICR_HIGH, destination << 24);
+		write(REG_ICR_LOW, command);
+
+		if (!wait_icr_idle()) {
+			return "LAPIC ICR delivery timed out";
+		}
+
+		return nullptr;
+	}
+
+	const char* send_init(uint32_t destination) {
+		return send_boot_ipi(
+			destination,
+			ICR_ASSERT | ICR_INIT
+		);
+	}
+
+	const char* send_startup(
+		uint32_t destination,
+		uint8_t vector
+	) {
+		if (!vector || vector >= 0xA0) {
+			return "Invalid SIPI vector";
+		}
+
+		return send_boot_ipi(
+			destination,
+			ICR_ASSERT | ICR_STARTUP | vector
+		);
 	}
 
 	static void disarm_timer() {

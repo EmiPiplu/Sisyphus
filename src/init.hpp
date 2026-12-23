@@ -17,4 +17,6 @@ namespace kernel::init {
 	void clocksource();
 	void timer_interrupts();
 	void rtc();
+	void smp_paging();
+	void smp_startup();
 }

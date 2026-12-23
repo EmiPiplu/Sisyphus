@@ -17,4 +17,5 @@ namespace selftest {
 	void scheduler();
 	void preemption();
 	void sleeping();
+	void spinlocks();
 }

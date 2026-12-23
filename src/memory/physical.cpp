@@ -7,6 +7,8 @@
 
 namespace memory::physical {
 
+	
+
     static constexpr uint64_t PHYSICAL_LIMIT =
         16ull * 1024 * 1024 * 1024;
 
@@ -16,6 +18,11 @@ namespace memory::physical {
     static constexpr size_t WORD_COUNT =
         PAGE_COUNT / 64;
 
+	static constexpr uint64_t LOW_START = PAGE_SIZE;
+	static constexpr uint64_t LOW_END = 0xA0000;
+
+	static constexpr uint64_t NORMAL_START = 0x100000;
+
     alignas(4096)
     static uint64_t eligible[WORD_COUNT] {};
 
@@ -23,6 +30,7 @@ namespace memory::physical {
     static uint64_t allocated[WORD_COUNT] {};
 
     static uint64_t available_pages = 0;
+	static uint64_t available_low_pages = 0;
 
     static bool started = false;
     static bool ready = false;
@@ -60,43 +68,60 @@ namespace memory::physical {
     }
 
     static void enable_range(
-        uint64_t start,
-        uint64_t end
-    ) {
-        start = max(start, 0x100000);
-        end = min(end, PHYSICAL_LIMIT);
+		uint64_t start,
+		uint64_t end
+	) {
+		start = max(start, LOW_START);
+		end = min(end, PHYSICAL_LIMIT);
 
-        for (uint64_t address = start;
-            address < end;
-            address += PAGE_SIZE) {
+		for (uint64_t address = start;
+			address < end;
+			address += PAGE_SIZE) {
 
-            const uint64_t page = address / PAGE_SIZE;
+			if (address >= LOW_END &&
+				address < NORMAL_START) {
+				continue;
+			}
 
-            if (!test_bit(eligible, page)) {
-                set_bit(eligible, page);
-                ++available_pages;
-            }
-        }
-    }
+			const uint64_t page =
+				address / PAGE_SIZE;
+
+			if (!test_bit(eligible, page)) {
+				set_bit(eligible, page);
+
+				if (address < NORMAL_START) {
+					++available_low_pages;
+				} else {
+					++available_pages;
+				}
+			}
+		}
+	}
 
     static void disable_range(
-        uint64_t start,
-        uint64_t end
-    ) {
-        end = min(end, PHYSICAL_LIMIT);
+		uint64_t start,
+		uint64_t end
+	) {
+		end = min(end, PHYSICAL_LIMIT);
 
-        for (uint64_t address = start;
-            address < end;
-            address += PAGE_SIZE) {
+		for (uint64_t address = start;
+			address < end;
+			address += PAGE_SIZE) {
 
-            const uint64_t page = address / PAGE_SIZE;
+			const uint64_t page =
+				address / PAGE_SIZE;
 
-            if (test_bit(eligible, page)) {
-                clear_bit(eligible, page);
-                --available_pages;
-            }
-        }
-    }
+			if (test_bit(eligible, page)) {
+				clear_bit(eligible, page);
+
+				if (address < NORMAL_START) {
+					--available_low_pages;
+				} else {
+					--available_pages;
+				}
+			}
+		}
+	}
 
     bool init(const boot::BootSnapshot& snapshot) {
         using namespace boot;
@@ -215,38 +240,83 @@ namespace memory::physical {
         return ready;
     }
 
-    bool allocate_page(uint64_t& physical) {
-        if (!ready || available_pages == 0) {
-            return false;
-        }
+    bool allocate_page_below(
+		uint64_t exclusive_limit,
+		uint64_t& physical
+	) {
+		if (!ready || !available_pages) {
+			return false;
+		}
 
-        for (size_t word = 0;
-            word < WORD_COUNT;
-            ++word) {
+		const uint64_t end_page =
+			min(exclusive_limit, PHYSICAL_LIMIT) / PAGE_SIZE;
 
-            const uint64_t available =
-                eligible[word] & ~allocated[word];
+		for (size_t word = NORMAL_START / PAGE_SIZE / 64;
+			uint64_t(word) * 64 < end_page;
+			++word) {
 
-            if (available == 0) {
-                continue;
-            }
+			const uint64_t available =
+				eligible[word] & ~allocated[word];
 
-            const unsigned bit =
-                __builtin_ctzll(available);
+			if (!available) {
+				continue;
+			}
 
-            allocated[word] |= 1ull << bit;
+			const unsigned bit =
+				__builtin_ctzll(available);
 
-            --available_pages;
+			const uint64_t page =
+				uint64_t(word) * 64 + bit;
 
-            physical =
-                (uint64_t(word) * 64 + bit)
-                * PAGE_SIZE;
+			if (page >= end_page) {
+				return false;
+			}
 
-            return true;
-        }
+			allocated[word] |= 1ull << bit;
+			--available_pages;
 
-        return false;
-    }
+			physical = page * PAGE_SIZE;
+
+			return true;
+		}
+
+		return false;
+	}
+
+	bool allocate_page(uint64_t& physical) {
+		return allocate_page_below(
+			PHYSICAL_LIMIT,
+			physical
+		);
+	}
+
+	bool allocate_low_page(uint64_t& physical) {
+		if (!ready || !available_low_pages) {
+			return false;
+		}
+
+		for (uint64_t address = LOW_START;
+			address < LOW_END;
+			address += PAGE_SIZE) {
+
+			const uint64_t page =
+				address / PAGE_SIZE;
+
+			if (test_bit(eligible, page) &&
+				!test_bit(allocated, page)) {
+
+				set_bit(allocated, page);
+
+				--available_low_pages;
+
+				physical = address;
+
+				return true;
+			}
+		}
+
+		return false;
+	}
 
     bool is_allocated(uint64_t physical) {
         if (!ready ||
@@ -277,10 +347,18 @@ namespace memory::physical {
 
         clear_bit(allocated, page);
 
-        ++available_pages;
+        if (physical < NORMAL_START) {
+			++available_low_pages;
+		} else {
+			++available_pages;
+		}
 
         return true;
     }
+
+	uint64_t free_low_pages() {
+		return available_low_pages;
+	}
 
     uint64_t free_pages() {
         return available_pages;
