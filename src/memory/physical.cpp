@@ -1,7 +1,7 @@
 #include "physical.hpp"
-#include <sync/spinlock.hpp>
-#include <boot/boot_snapshot.hpp>
-#include <boot/boot_protocol.hpp>
+#include <kernel/sync/spinlock.hpp>
+#include <boot/sentinel/boot_snapshot.hpp>
+#include <boot/sentinel/boot_protocol.hpp>
 
 #include <stddef.h>
 

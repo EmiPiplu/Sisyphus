@@ -1,10 +1,10 @@
 #include "selftest.hpp"
-#include <arch/x86_64/serial.hpp>
-#include <boot/boot_protocol.hpp>
-#include <boot/boot_snapshot.hpp>
+#include <drivers/serial/serial.hpp>
+#include <boot/sentinel/boot_protocol.hpp>
+#include <boot/sentinel/boot_snapshot.hpp>
 #include <memory/physical.hpp>
-#include <panic.hpp>
-#include <log.hpp>
+#include <kernel/panic/panic.hpp>
+#include <kernel/log/log.hpp>
 
 namespace selftest {
 

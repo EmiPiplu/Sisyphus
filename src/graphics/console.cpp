@@ -1,5 +1,5 @@
 #include "console_raw.hpp"
-#include <sync/output_guard.hpp>
+#include <kernel/sync/output_guard.hpp>
 #include "font.hpp"
 
 #include <memory/heap.hpp>

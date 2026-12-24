@@ -1,8 +1,8 @@
 #include "selftest.hpp"
-#include <arch/x86_64/serial.hpp>
+#include <drivers/serial/serial.hpp>
 #include <memory/heap.hpp>
-#include <panic.hpp>
-#include <log.hpp>
+#include <kernel/panic/panic.hpp>
+#include <kernel/log/log.hpp>
 
 namespace selftest {
 

@@ -1,7 +1,7 @@
 #include "selftest.hpp"
 #include <fs/initrd.hpp>
-#include <panic.hpp>
-#include <log.hpp>
+#include <kernel/panic/panic.hpp>
+#include <kernel/log/log.hpp>
 
 namespace selftest {
 

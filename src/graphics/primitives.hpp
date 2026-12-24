@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "framebuffer.hpp"
+#include <drivers/video/framebuffer.hpp>
 
 namespace graphics {
     struct Point {

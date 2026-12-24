@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#include "framebuffer.hpp"
+#include <drivers/video/framebuffer.hpp>
 
 namespace graphics::font {
 

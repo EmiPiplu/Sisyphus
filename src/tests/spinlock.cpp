@@ -1,6 +1,6 @@
-#include <sync/spinlock.hpp>
-#include <log.hpp>
-#include <panic.hpp>
+#include <kernel/sync/spinlock.hpp>
+#include <kernel/log/log.hpp>
+#include <kernel/panic/panic.hpp>
 
 namespace selftest {
 

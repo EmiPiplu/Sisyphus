@@ -1,6 +1,6 @@
 #include "selftest.hpp"
-#include <graphics/framebuffer.hpp>
-#include <arch/x86_64/serial.hpp>
+#include <drivers/video/framebuffer.hpp>
+#include <drivers/serial/serial.hpp>
 
 namespace selftest {
 

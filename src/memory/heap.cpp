@@ -1,9 +1,9 @@
 
 #include "heap.hpp"
 #include "physical.hpp"
-#include <sync/spinlock.hpp>
-#include <arch/x86_64/paging.hpp>
-#include <panic.hpp>
+#include <kernel/sync/spinlock.hpp>
+#include <arch/x86_64/paging/paging.hpp>
+#include <kernel/panic/panic.hpp>
 
 // Placement new for constructing objects in existing storage.
 inline void* operator new(

@@ -1,11 +1,11 @@
 #include "statusbar.hpp"
-#include <sync/output_guard.hpp>
+#include <kernel/sync/output_guard.hpp>
 #include "console.hpp"
 #include "font.hpp"
-#include "framebuffer.hpp"
+#include <drivers/video/framebuffer.hpp>
 
-#include <sched/scheduler.hpp>
-#include <time/wallclock.hpp>
+#include <kernel/sched/scheduler.hpp>
+#include <kernel/time/wallclock.hpp>
 
 namespace graphics::statusbar {
 

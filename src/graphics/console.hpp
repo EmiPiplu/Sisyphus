@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "framebuffer.hpp"
+#include <drivers/video/framebuffer.hpp>
 
 namespace graphics::console {
 
