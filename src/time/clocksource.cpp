@@ -2,6 +2,8 @@
 
 #include "../arch/x86_64/hpet.hpp"
 #include "../arch/x86_64/tsc.hpp"
+#include "../arch/x86_64/smp.hpp"
+#include "../sync/spinlock.hpp"
 
 namespace kernel::time {
 
@@ -29,28 +31,10 @@ namespace kernel::time {
 
     static State state {};
 
-    static uint64_t irq_save() {
-        uint64_t flags;
+    static constinit kernel::sync::SpinLock clock_lock {};
 
-        asm volatile(
-            "pushfq\n\t"
-            "popq %0\n\t"
-            "cli"
-            : "=r"(flags)
-            :
-            : "memory", "cc"
-        );
 
-        return flags;
-    }
-
-    static void irq_restore(uint64_t flags) {
-        if (flags & (1ull << 9)) {
-            asm volatile("sti" ::: "memory");
-        } else {
-            asm volatile("" ::: "memory");
-        }
-    }
+  
     static bool install(const Source& candidate) {
         if (!candidate.read
             || !candidate.info.frequency_hz
@@ -74,6 +58,7 @@ namespace kernel::time {
         return true;
     }
     bool initialise() {
+		kernel::sync::IrqSpinGuard guard(clock_lock);
         if (state.ready) {
             return !state.fault;
         }
@@ -81,8 +66,10 @@ namespace kernel::time {
         const auto& tsc =
             x86_64::tsc::information();
 
-        // Prefer a calibrated invariant TSC.
-        if (tsc.bsp_candidate && install({
+		// A calibrated local TSC is only safe for UP until
+        // cross-CPU synchronisation has been established.
+        if (x86_64::smp::count() <= 1 &&
+            tsc.bsp_candidate && install({
             {
                 "TSC",
                 tsc.measured_hz,
@@ -191,37 +178,28 @@ namespace kernel::time {
         state.previous = current;
     }
     bool available() {
+		kernel::sync::IrqSpinGuard guard(clock_lock);
         return state.ready;
     }
 
     bool healthy() {
-        const uint64_t flags = irq_save();
-
-        const bool good =
-            state.ready && !state.fault;
-
-        irq_restore(flags);
-
-        return good;
+		kernel::sync::IrqSpinGuard guard(clock_lock);
+        return state.ready && !state.fault;
     }
 
-    const ClocksourceInfo& information() {
+	ClocksourceInfo information() {
+        kernel::sync::IrqSpinGuard guard(clock_lock);
         return state.source.info;
     }
 
     uint64_t monotonic_ns() {
-        const uint64_t flags = irq_save();
+        kernel::sync::IrqSpinGuard guard(clock_lock);
 
         if (state.ready && !state.fault) {
             advance(state.source.read());
         }
 
-        const uint64_t result =
-            state.nanoseconds;
-
-        irq_restore(flags);
-
-        return result;
+        return state.nanoseconds;
     }
 
 }

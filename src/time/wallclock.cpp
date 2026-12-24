@@ -16,6 +16,13 @@ namespace kernel::time::wallclock {
 
     static Anchor anchor {};
 
+    static bool ready() {
+        return __atomic_load_n(
+            &anchor.ready,
+            __ATOMIC_ACQUIRE
+        );
+    }
+
     static bool advance(
         uint64_t base_seconds,
         uint64_t sampled_ns,
@@ -52,7 +59,7 @@ namespace kernel::time::wallclock {
         const DateTime& date,
         uint64_t sampled_ns
     ) {
-        if (anchor.ready) {
+        if (ready()) {
             return false;
         }
 
@@ -78,11 +85,15 @@ namespace kernel::time::wallclock {
             return false;
         }
 
-        anchor = {
-            seconds,
-            sampled_ns,
-            true
-        };
+        // BSP-only, one-time publication; fields remain immutable.
+        anchor.epoch_seconds = seconds;
+        anchor.monotonic_ns = sampled_ns;
+
+        __atomic_store_n(
+            &anchor.ready,
+            true,
+            __ATOMIC_RELEASE
+        );
 
         return true;
     }

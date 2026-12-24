@@ -15,6 +15,9 @@ namespace x86_64::ipi {
 
     struct alignas(64) ProbeSlot {
         uint64_t completed = 0;
+        uint64_t first_ns = 0;
+        uint64_t last_ns = 0;
+        bool clock_ok = false;
     };
 
     static ProbeSlot slots[smp::MAX_PROCESSORS] {};
@@ -29,7 +32,23 @@ namespace x86_64::ipi {
     static void probe_handler(
         const ExceptionFrame&
     ) {
-        // No requested work for a connectivity probe.
+        auto& slot = slots[percpu::current()->index];
+
+        slot.first_ns = clock::monotonic_ns();
+        slot.last_ns = slot.first_ns;
+        slot.clock_ok = true;
+
+        for (unsigned i = 0; i < 64; ++i) {
+            const uint64_t now = clock::monotonic_ns();
+
+            if (now < slot.last_ns) {
+                slot.clock_ok = false;
+            }
+
+            slot.last_ns = now;
+        }
+
+        slot.clock_ok &= clock::healthy();
     }
 
     static void probe_end(uint8_t vector) {
@@ -98,6 +117,8 @@ namespace x86_64::ipi {
         const uint64_t before =
             completed(index);
 
+        const uint64_t start = clock::monotonic_ns();
+
         if (const char* error =
                 apic::send_fixed(
                     cpu->apic_id,
@@ -107,9 +128,6 @@ namespace x86_64::ipi {
             return error;
         }
 
-        const uint64_t start =
-            clock::monotonic_ns();
-
         for (uint32_t i = 0;
              i < 5'000'000;
              ++i) {
@@ -118,9 +136,23 @@ namespace x86_64::ipi {
                 completed(index);
 
             if (after != before) {
-                return after == before + 1
-                    ? nullptr
-                    : "Unexpected acknowledgement count";
+                const uint64_t end = clock::monotonic_ns();
+                const auto& slot = slots[index];
+
+                if (after != before + 1) {
+                    return "Unexpected acknowledgement count";
+                }
+
+                if (!clock::healthy() ||
+                    !slot.clock_ok ||
+                    slot.first_ns < start ||
+                    slot.last_ns < slot.first_ns ||
+                    slot.last_ns > end) {
+
+                    return "Remote clocksource verification failed";
+                }
+
+                return nullptr;
             }
 
             const uint64_t now =
@@ -197,7 +229,7 @@ namespace x86_64::ipi {
             kernel::KLog(
                 kernel::LogLevel::Ok,
                 "CPU %u IPI probe PASSED "
-                "(2 acknowledgements)",
+                "(2 acknowledgements, clock verified)",
                 i
             );
         }

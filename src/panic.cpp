@@ -3,11 +3,10 @@
 #include "arch/x86_64/serial.hpp"
 #include "arch/x86_64/exception_dump.hpp"
 #include "arch/x86_64/registers.hpp"
+#include "arch/x86_64/panic_smp.hpp"
 #include "graphics/panic_screen.hpp"
 
 namespace kernel {
-
-    static uint8_t panicking = 0;
 
     [[noreturn]]
     static void halt_forever() {
@@ -30,13 +29,11 @@ namespace kernel {
     ) {
         asm volatile("cli; cld" ::: "memory", "cc");
 
-        if (__atomic_exchange_n(
-            &panicking,
-            1,
-            __ATOMIC_RELAXED
-        )) {
-            halt_forever();
+        if (!x86_64::panic_smp::claim()) {
+            x86_64::panic_smp::stop_current();
         }
+
+        const auto stop = x86_64::panic_smp::stop_others();
 
         const graphics::panic_screen::ControlState control {
             x86_64::read_cr0(),
@@ -48,6 +45,22 @@ namespace kernel {
         serial::raw::write("========================================\n");
         serial::raw::write("              KERNEL PANIC              \n");
         serial::raw::write("========================================\n\n");
+
+        serial::raw::write("Owner APIC ID:    ");
+        serial::raw::hex(stop.owner_apic_id);
+        serial::raw::write("\n");
+
+        serial::raw::write("Registered peers: ");
+        serial::raw::hex(stop.expected);
+        serial::raw::write("\n");
+
+        serial::raw::write("Stopped peers:    ");
+        serial::raw::hex(stop.acknowledged);
+        serial::raw::write("\n");
+
+        serial::raw::write("NMI send errors:  ");
+        serial::raw::hex(stop.send_errors);
+        serial::raw::write("\n\n");
 
         serial::raw::write("Stop code: ");
         serial::raw::hex(static_cast<uint32_t>(code));
@@ -89,7 +102,14 @@ namespace kernel {
         serial::raw::hex(control.cr4);
         serial::raw::write("\n");
 
-        serial::raw::write("\nSystem halted.\n");
+        if (stop.acknowledged != stop.expected) {
+            serial::raw::write(
+                "\nIncomplete CPU stop; skipping panic graphics.\n"
+            );
+            halt_forever();
+        }
+
+        serial::raw::write("\nRegistered peers stopped; halting.\n");
 
         // Attempt graphical rendering only after emitting
         // the complete serial diagnostic report.

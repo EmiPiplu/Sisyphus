@@ -1,5 +1,6 @@
 #include "interrupts.hpp"
 #include "interrupt_guard.hpp"
+#include "panic_smp.hpp"
 
 #include "../../panic.hpp"
 
@@ -53,6 +54,10 @@ namespace x86_64::interrupts {
     }
 
     ExceptionFrame* dispatch(ExceptionFrame* frame) {
+        if (frame->vector == 2 && panic_smp::handle_nmi()) {
+            return frame;
+        }
+
 		if (frame->vector < 32) {
 			sisyphus_exception_handler(frame);
 		}

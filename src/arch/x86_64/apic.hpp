@@ -102,7 +102,10 @@ namespace x86_64::apic {
 	// Check the executing processor's ISR.
 	bool in_service(uint8_t vector);
 
-	// Initially restricted to BSP-to-AP delivery.
+	// Emergency NMI: no clocksource or lock dependency.
+	const char* send_nmi(uint32_t destination);
+
+	// Fixed IPIs may be sent by any configured CPU.
 	const char* send_fixed(
 		uint32_t destination,
 		uint8_t vector

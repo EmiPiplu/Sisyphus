@@ -18,7 +18,7 @@ namespace kernel::time {
     bool available();
     bool healthy();
 
-    const ClocksourceInfo& information();
+    ClocksourceInfo information();
 
     uint64_t monotonic_ns();
 

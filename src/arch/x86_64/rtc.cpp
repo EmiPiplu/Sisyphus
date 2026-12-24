@@ -1,7 +1,8 @@
 #include "rtc.hpp"
 
 #include "io.hpp"
-#include "interrupt_guard.hpp"
+#include "../../sync/spinlock.hpp"
+
 
 #include "../../acpi/tables.hpp"
 #include "../../time/clocksource.hpp"
@@ -9,6 +10,9 @@
 namespace x86_64::rtc {
 
     namespace clock = kernel::time;
+
+    static constinit kernel::sync::SpinLock rtc_lock {};
+
 
     static constexpr uint16_t INDEX_PORT = 0x70;
     static constexpr uint16_t DATA_PORT = 0x71;
@@ -57,7 +61,7 @@ namespace x86_64::rtc {
         Raw& out,
         uint64_t& stamp
     ) {
-        InterruptGuard guard;
+        kernel::sync::IrqSpinGuard guard(rtc_lock);
 
         const uint8_t second =
             read_register(0x00);

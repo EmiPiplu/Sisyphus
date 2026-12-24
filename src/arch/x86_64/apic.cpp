@@ -1076,28 +1076,18 @@ namespace x86_64::apic {
 	static constexpr uint32_t ICR_INIT    = 5u << 8;
 	static constexpr uint32_t ICR_STARTUP = 6u << 8;
 
-	static bool wait_icr_idle() {
-		namespace time = kernel::time;
+    // No timekeeping or locking here: panic can interrupt either.
+    static bool wait_icr_idle() {
+        for (uint32_t i = 0; i < 1'000'000; ++i) {
+            if (!(read(REG_ICR_LOW) & ICR_PENDING)) {
+                return true;
+            }
 
-		const auto start = time::monotonic_ns();
+            asm volatile("pause" ::: "memory");
+        }
 
-		for (uint32_t i = 0; i < 20'000'000; ++i) {
-			if (!(read(REG_ICR_LOW) & ICR_PENDING)) {
-				return true;
-			}
-
-			const auto now = time::monotonic_ns();
-
-			if (!time::healthy() ||
-				now - start >= 100'000'000ull) {
-				return false;
-			}
-
-			asm volatile("pause" ::: "memory");
-		}
-
-		return false;
-	}
+        return false;
+    }
 
 	static const char* send_physical_ipi(
 		uint32_t destination,
@@ -1110,15 +1100,18 @@ namespace x86_64::apic {
 		active_mode == Mode::Disabled ||
 		((base & X2APIC_ENABLE) != 0) !=
 			(active_mode == Mode::X2Apic)) {
-			return "Startup IPI requires LAPIC with IF clear";
+			return "IPI requires LAPIC with IF clear";
 		}
 
-		if (!kernel::time::healthy()) {
-			return "Startup IPI requires a healthy clock";
-		}
+        if (active_mode == Mode::XApic &&
+            (!mmio_base ||
+             (base & BASE_MASK) != bsp_physical_base)) {
+
+            return "IPI requires valid xAPIC mapping";
+        }
 
 		if (!(read(REG_SVR) & (1u << 8))) {
-			return "BSP LAPIC is not software enabled";
+			return "Local APIC is not software enabled";
 		}
 
 		const uint32_t raw_id = read(REG_ID);
@@ -1215,6 +1208,13 @@ namespace x86_64::apic {
 			ICR_ASSERT | uint32_t(vector)
 		);
 	}
+
+    const char* send_nmi(uint32_t destination) {
+        return send_physical_ipi(
+            destination,
+            ICR_ASSERT | DELIVERY_NMI
+        );
+    }
 
 	bool in_service(uint8_t vector) {
 		const uint32_t offset =

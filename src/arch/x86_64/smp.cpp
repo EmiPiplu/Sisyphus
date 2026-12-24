@@ -1,5 +1,6 @@
 #include "smp.hpp"
 #include "apic.hpp"
+#include "panic_smp.hpp"
 #include "tlb.hpp"
 #include "../../log.hpp"
 #include "ipi.hpp"
@@ -173,6 +174,7 @@ namespace x86_64::smp {
 
 		bool lock_probe_ok;
 		bool memory_probe_ok;
+		const char* lapic_error;
 
 		uint64_t gdt[5];
 		ApTss tss;
@@ -257,9 +259,10 @@ namespace x86_64::smp {
 		for (unsigned i = 0; i < 256; ++i) {
 			uint64_t handler = default_handler;
 
-			// Only permit the interrupt vectors
-			// that are currently safe on APs.
-			if (i == ipi::PROBE_VECTOR ||
+			// Processor exceptions (including NMI) and
+			// the interrupt vectors currently safe on APs.
+			if (i < 32 ||
+				i == ipi::PROBE_VECTOR ||
 				i == ipi::TLB_VECTOR ||
 				i == ipi::PAGING_TEST_VECTOR ||
 				i == 0xFF) {
@@ -756,27 +759,6 @@ namespace x86_64::smp {
 			)
 			&& rsp < stack_top(*context);
 
-		if constexpr (config::RUN_SELF_TESTS) {
-			context->memory_probe_ok =
-				valid && memory_probe(context->index);
-		}
-
-		if constexpr (
-			config::RUN_SELF_TESTS &&
-			config::RUN_SMP_OUTPUT_TEST
-		) {
-			if (valid) {
-				const auto* cpu = percpu::current();
-
-				kernel::KLog(
-					kernel::LogLevel::Ok,
-					"Hello from CPU %u (APIC ID=%u)",
-					cpu->index,
-					cpu->apic_id
-				);
-			}
-		}
-
 		bool irq_ready = valid;
 
 		if (valid) {
@@ -785,14 +767,37 @@ namespace x86_64::smp {
 						context->expected_id
 					)) {
 
-				kernel::KLog(
-					kernel::LogLevel::Warn,
-					"CPU %u LAPIC setup failed: %s",
-					context->index,
-					error
-				);
-
+				// No normal shared output before registration.
+				context->lapic_error = error;
 				irq_ready = false;
+			}
+		}
+
+		if (irq_ready) {
+			irq_ready = panic_smp::register_cpu(
+				context->index,
+				context->expected_id
+			);
+		}
+
+		if constexpr (config::RUN_SELF_TESTS) {
+			context->memory_probe_ok =
+				irq_ready && memory_probe(context->index);
+		}
+
+		if constexpr (
+			config::RUN_SELF_TESTS &&
+			config::RUN_SMP_OUTPUT_TEST
+		) {
+			if (irq_ready) {
+				const auto* cpu = percpu::current();
+
+				kernel::KLog(
+					kernel::LogLevel::Ok,
+					"Hello from CPU %u (APIC ID=%u)",
+					cpu->index,
+					cpu->apic_id
+				);
 			}
 		}
 
@@ -996,6 +1001,10 @@ namespace x86_64::smp {
 					contexts[index]->lock_probe_ok;
 				report.memory_probe_ok =
  			    	contexts[index]->memory_probe_ok;
+
+                if (contexts[index]->lapic_error) {
+                    return contexts[index]->lapic_error;
+                }
 			}
 
 			return error;

@@ -11,6 +11,9 @@
 #include "arch/x86_64/ipi.hpp"
 #include "arch/x86_64/paging.hpp"
 #include "arch/x86_64/smp.hpp"
+#include "arch/x86_64/apic.hpp"
+#include "arch/x86_64/panic_smp.hpp"
+#include "sync/output_guard.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -24,6 +27,13 @@ void kernel_main(const void* boot_info) {
 
     boot::BootSnapshot snapshot {};
     kernel::init::cpu();
+
+    if (!x86_64::panic_smp::register_cpu(
+            0, x86_64::apic::initial_id()
+        )) {
+        kernel::panic("Failed to register BSP for panic stop");
+    }
+
     kernel::init::boot_block(boot_info, snapshot);
     kernel::init::memory(snapshot);
     kernel::init::resources(snapshot);
@@ -102,6 +112,31 @@ void kernel_main(const void* boot_info) {
         config::PanicDemo::InvalidOpcode
     ) {
         asm volatile("ud2" ::: "memory");
+    } else if constexpr (
+        config::PANIC_DEMO ==
+        config::PanicDemo::RemoteNmi
+    ) {
+        const auto* cpu = x86_64::smp::processor_at(1);
+
+        if (!cpu || !x86_64::ipi::ready() ||
+            x86_64::smp::ap_stage(1) !=
+                x86_64::smp::ApStage::Parked) {
+            kernel::panic("Remote panic demo requires a ready AP");
+        }
+
+        // Prove the panic reporter can bypass a lock stranded on the BSP.
+        kernel::output::Guard output_guard;
+
+        if (const char* error = x86_64::apic::send_nmi(cpu->apic_id)) {
+            kernel::panic(error);
+        }
+
+        // IF is still clear here. The AP must stop us with an NMI.
+        for (uint32_t i = 0; i < 50'000'000; ++i) {
+            asm volatile("pause" ::: "memory");
+        }
+
+        kernel::panic("Remote panic demo timed out");
     }
 
 	kernel::init::timer_interrupts();
