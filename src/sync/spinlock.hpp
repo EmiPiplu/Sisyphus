@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "../arch/x86_64/interrupt_guard.hpp"
+#include "../arch/x86_64/tlb.hpp"
 
 namespace kernel::sync {
 
@@ -28,22 +29,28 @@ namespace kernel::sync {
         }
 
         void lock() {
-            for (;;) {
-                if (try_lock()) {
-                    return;
-                }
+			for (;;) {
+				if (try_lock()) {
+					return;
+				}
 
-                while (__atomic_load_n(
-                    &state_,
-                    __ATOMIC_RELAXED
-                )) {
-                    asm volatile(
-                        "pause"
-                        ::: "memory"
-                    );
-                }
-            }
-        }
+				x86_64::tlb::poll_pending();
+
+				while (__atomic_load_n(
+					&state_,
+					__ATOMIC_RELAXED
+				)) {
+					x86_64::tlb::poll_pending();
+
+					asm volatile(
+						"pause"
+						:
+						:
+						: "memory"
+					);
+				}
+			}
+		}
 
         void unlock() {
             __atomic_store_n(

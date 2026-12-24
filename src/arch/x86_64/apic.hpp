@@ -96,4 +96,16 @@ namespace x86_64::apic {
 		uint8_t vector
 	);
 
+	// Execute on the AP itself with interrupts disabled.
+	const char* configure_ap(uint32_t expected_id);
+
+	// Check the executing processor's ISR.
+	bool in_service(uint8_t vector);
+
+	// Initially restricted to BSP-to-AP delivery.
+	const char* send_fixed(
+		uint32_t destination,
+		uint8_t vector
+	);
+
 }

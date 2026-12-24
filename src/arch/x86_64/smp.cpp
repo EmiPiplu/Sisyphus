@@ -1,7 +1,9 @@
 #include "smp.hpp"
 #include "apic.hpp"
-
+#include "tlb.hpp"
 #include "../../log.hpp"
+#include "ipi.hpp"
+#include "exceptions.hpp"
 #include "../../boot/interrupt_topology.hpp"
 #include "../../boot/boot_protocol.hpp"
 #include "paging.hpp"
@@ -247,24 +249,45 @@ namespace x86_64::smp {
 	alignas(16) static EarlyGate early_idt[256] {};
 
 	static void prepare_early_idt() {
-		const auto handler = reinterpret_cast<uint64_t>(
-			&ap_early_fault
-		);
+		const uint64_t default_handler =
+			reinterpret_cast<uint64_t>(
+				&ap_early_fault
+			);
 
-		for (uint32_t i = 0; i < 256; ++i) {
+		for (unsigned i = 0; i < 256; ++i) {
+			uint64_t handler = default_handler;
+
+			// Only permit the interrupt vectors
+			// that are currently safe on APs.
+			if (i == ipi::PROBE_VECTOR ||
+				i == ipi::TLB_VECTOR ||
+				i == ipi::PAGING_TEST_VECTOR ||
+				i == 0xFF) {
+
+				handler = sisyphus_isr_table[i];
+			}
+
 			uint8_t ist = 0;
 
-			if (i == 8)  ist = 1;
-			if (i == 2)  ist = 2;
-			if (i == 18) ist = 3;
+			if (i == 8) {
+				ist = 1; // Double fault.
+			} else if (i == 2) {
+				ist = 2; // NMI.
+			} else if (i == 18) {
+				ist = 3; // Machine check.
+			}
 
 			early_idt[i] = {
 				static_cast<uint16_t>(handler),
+
 				gdt::KERNEL_CODE,
+
 				ist,
 				0x8E,
+
 				static_cast<uint16_t>(handler >> 16),
 				static_cast<uint32_t>(handler >> 32),
+
 				0
 			};
 		}
@@ -754,13 +777,48 @@ namespace x86_64::smp {
 			}
 		}
 
+		bool irq_ready = valid;
+
+		if (valid) {
+			if (const char* error =
+					apic::configure_ap(
+						context->expected_id
+					)) {
+
+				kernel::KLog(
+					kernel::LogLevel::Warn,
+					"CPU %u LAPIC setup failed: %s",
+					context->index,
+					error
+				);
+
+				irq_ready = false;
+			}
+		}
+
 		publish(
 			*context,
-			valid ? ApStage::Parked : ApStage::Failed
+			irq_ready
+				? ApStage::Parked
+				: ApStage::Failed
 		);
 
+		if (!irq_ready) {
+			for (;;) {
+				asm volatile(
+					"cli; hlt"
+					::: "memory", "cc"
+				);
+			}
+		}
+
+		// Interruptible AP idle loop.
 		for (;;) {
-			asm volatile("cli; hlt" ::: "memory");
+			asm volatile(
+				"sti\n\t"
+				"hlt"
+				::: "memory", "cc"
+			);
 		}
 	}
 
@@ -827,7 +885,16 @@ namespace x86_64::smp {
 			return "Trampoline paging is not ready to prepare";
 		}
 
+		if (!ipi::initialise()) {
+			return "Failed to initialise IPI subsystem";
+		}
+
+		if (!tlb::initialise()) {
+			return "Failed to initialise TLB subsystem";
+		}
+
 		prepare_early_idt();
+
 
 		// Allocate all permanent AP resources before
 		// copying the kernel's paging root.

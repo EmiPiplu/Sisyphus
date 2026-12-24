@@ -8,6 +8,9 @@
 #include "panic.hpp"
 #include "sched/scheduler.hpp"
 #include "graphics/statusbar.hpp"
+#include "arch/x86_64/ipi.hpp"
+#include "arch/x86_64/paging.hpp"
+#include "arch/x86_64/smp.hpp"
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -33,6 +36,52 @@ void kernel_main(const void* boot_info) {
 	kernel::init::rtc();
 	kernel::init::smp_paging();
 	kernel::init::smp_startup();
+	if (x86_64::ipi::test_all()) {
+		KLog(
+			LogLevel::Ok,
+			"IPI delivery verification PASSED"
+		);
+
+		if (x86_64::smp::count() > 1) {
+			if (!x86_64::paging::enable_smp_mutations()) {
+				kernel::panic(
+					"Failed to enable SMP paging mutations"
+				);
+			}
+
+			KLog(
+				LogLevel::Ok,
+				"BSP page-table mutations enabled"
+			);
+
+			if (config::RUN_SELF_TESTS) {
+				if (!x86_64::paging::initialise_smp_test()) {
+					kernel::panic(
+						"Failed to install SMP paging test",
+						kernel::PanicCode::PagingInitialisation
+					);
+				}
+			}
+
+			if constexpr (config::RUN_SELF_TESTS) {
+				selftest::tlb_shootdowns();
+			}
+			if (config::RUN_SELF_TESTS) {
+				x86_64::paging::test_smp_mutations();
+			}
+		}
+
+	} else {
+		KLog(
+			LogLevel::Warn,
+			"IPI delivery verification FAILED"
+		);
+
+		KLog(
+			LogLevel::Warn,
+			"SMP paging mutations remain sealed"
+		);
+	}
     
 	if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();

@@ -6,13 +6,28 @@
 #include "registers.hpp"
 #include "serial.hpp"
 
+#include "tlb.hpp"
+#include "smp.hpp"
+#include "interrupt_guard.hpp"
 #include "../../memory/physical.hpp"
 #include "../../panic.hpp"
 #include "../../boot/boot_snapshot.hpp"
 #include "../../boot/boot_protocol.hpp"
 #include "../../boot/memory_map.hpp"
+#include "../../sync/spinlock.hpp"
+#include "apic.hpp"
+#include "interrupts.hpp"
+#include "percpu.hpp"
+#include "ipi.hpp"
+
+#include "../../log.hpp"
 
 namespace x86_64::paging {
+
+	using kernel::sync::SpinLock;
+	using kernel::sync::IrqSpinGuard;
+
+	static constinit SpinLock paging_lock {};
 
     static constexpr uint64_t DIRECT_MAP_SIZE =
         0x0000400000000000ull;
@@ -38,6 +53,11 @@ namespace x86_64::paging {
     static_assert(sizeof(PageTable) == 4096);
 
 	static bool sealed = false;
+	static bool smp_runtime = false;
+
+	static bool on_bsp() {
+		return (read_msr(0x1B) & (1ull << 8)) != 0;
+	}
 
 	void seal_mutations() {
 		__atomic_store_n(
@@ -52,6 +72,55 @@ namespace x86_64::paging {
 			&sealed,
 			__ATOMIC_ACQUIRE
 		);
+	}
+
+	static bool runtime_enabled() {
+		return __atomic_load_n(
+			&smp_runtime,
+			__ATOMIC_ACQUIRE
+		);
+	}
+
+	bool mutations_allowed() {
+		if (mutations_sealed()) {
+			return false;
+		}
+
+		return on_bsp() || runtime_enabled();
+	}
+
+	bool enable_smp_mutations() {
+		InterruptGuard guard;
+
+		if (!on_bsp() ||
+			guard.was_enabled() ||
+			!mutations_sealed() ||
+			runtime_enabled() ||
+			smp::count() < 2 ||
+			!tlb::available() ||
+			(read_cr4() &
+				((1ull << 12) | (1ull << 17)))) {
+
+			return false;
+		}
+
+		if (!tlb::enable_polling()) {
+			return false;
+		}
+
+		__atomic_store_n(
+			&smp_runtime,
+			true,
+			__ATOMIC_RELEASE
+		);
+
+		__atomic_store_n(
+			&sealed,
+			false,
+			__ATOMIC_RELEASE
+		);
+
+		return true;
 	}
 
     static volatile PageTable* physical_table(
@@ -162,7 +231,7 @@ namespace x86_64::paging {
         return false;
     }
 
-	bool translate(
+	static bool translate_unlocked(
 		uint64_t virtual_address,
 		Translation& result
 	) {
@@ -173,13 +242,28 @@ namespace x86_64::paging {
 		);
 	}
 
+	bool translate(
+		uint64_t virtual_address,
+		Translation& result
+	) {
+		IrqSpinGuard guard(paging_lock);
+
+		return translate_unlocked(
+			virtual_address,
+			result
+		);
+	}
+
 	const char* create_ap_bootstrap(
 		uint64_t trampoline_physical,
 		uint64_t& bootstrap_cr3,
 		uint64_t& kernel_cr3
 	) {
-		if (mutations_sealed()) {
-			return "Paging mutations sealed";
+		if (!on_bsp() ||
+			mutations_sealed() ||
+			smp_runtime) {
+
+			return "AP bootstrap paging unavailable";
 		}
 		namespace phys = memory::physical;
 
@@ -448,7 +532,9 @@ namespace x86_64::paging {
         uint64_t virtual_address,
         uint64_t physical
     ) {
-		if (mutations_sealed()) {
+		IrqSpinGuard guard(paging_lock);
+
+		if (!mutations_allowed()) {
 			return false;
 		}
         if (virtual_address < KERNEL_DYNAMIC_BASE ||
@@ -573,7 +659,9 @@ namespace x86_64::paging {
 		uint64_t physical,
 		uint64_t& virtual_address
 	) {
-		if (mutations_sealed()) {
+		IrqSpinGuard guard(paging_lock);
+
+		if (!mutations_allowed()) {
 			return false;
 		}
 		const unsigned bits =
@@ -610,7 +698,7 @@ namespace x86_64::paging {
 
 			Translation t {};
 
-			if (!translate(v, t)) {
+			if (!translate_unlocked(v, t)) {
 				return false;
 			}
 
@@ -685,21 +773,8 @@ namespace x86_64::paging {
 
 
     static void flush_local_tlb() {
-        const uint64_t cr3 = read_cr3();
-        const uint64_t cr4 = read_cr4();
-
-        constexpr uint64_t PGE = 1ull << 7;
-
-        if (cr4 & PGE) {
-            write_cr4(cr4 & ~PGE);
-        }
-
-        write_cr3(cr3);
-
-        if (cr4 & PGE) {
-            write_cr4(cr4);
-        }
-    }
+		tlb::invalidate_local(0, true);
+	}
 
     static bool table_empty(
         const volatile PageTable* table
@@ -718,7 +793,9 @@ namespace x86_64::paging {
         uint64_t& physical
     ) {
 
-		if (mutations_sealed()) {
+		IrqSpinGuard guard(paging_lock);
+
+		if (!mutations_allowed()) {
 			return false;
 		}
         if (virtual_address < KERNEL_DYNAMIC_BASE ||
@@ -807,16 +884,27 @@ namespace x86_64::paging {
 
             parent_entry = 0;
         }
-        if (retired_count != 0) {
-            flush_local_tlb();
-        } else {
-            asm volatile(
-                "invlpg (%0)"
-                :
-                : "r"(virtual_address)
-                : "memory"
-            );
-        }
+
+        const bool full = retired_count != 0;
+
+		tlb::invalidate_local(
+			virtual_address,
+			full
+		);
+
+		if (runtime_enabled()) {
+			if (const char* error =
+					tlb::shootdown(
+						virtual_address,
+						full
+					)) {
+
+				kernel::panic(
+					error,
+					kernel::PanicCode::PagingInitialisation
+				);
+			}
+		}
 
         for (size_t i = 0; i < retired_count; ++i) {
             if (!memory::physical::free_page(retired[i])) {
@@ -833,7 +921,10 @@ namespace x86_64::paging {
     }
 
     bool retire_lower_half() {
-		if (mutations_sealed()) {
+		if (!on_bsp() ||
+			mutations_sealed() ||
+			smp_runtime) {
+
 			return false;
 		}
         const uint64_t cr4 = read_cr4();
@@ -887,5 +978,341 @@ namespace x86_64::paging {
 
         return true;
     }
+
+	static constexpr uint64_t TEST_VA =
+		KERNEL_DYNAMIC_BASE;
+
+	static constexpr uint64_t TEST_KEEP =
+		TEST_VA + 4096;
+
+	static constexpr uint64_t TEST_A =
+		0x1122334455667788ull;
+
+	static constexpr uint64_t TEST_B =
+		0x8877665544332211ull;
+
+	static uint32_t test_target = UINT32_MAX;
+
+	static uint64_t test_page_a = 0;
+	static uint64_t test_page_b = 0;
+
+	static bool test_entered = false;
+	static bool test_done = false;
+	static bool test_ok = false;
+
+	static bool test_begin(uint8_t vector) {
+		return vector == ipi::PAGING_TEST_VECTOR
+			&& apic::in_service(vector);
+	}
+
+	static void test_handler(
+		const ExceptionFrame&
+	) {
+		if (!apic::end_of_interrupt() ||
+			apic::in_service(
+				ipi::PAGING_TEST_VECTOR
+			)) {
+			return;
+		}
+
+		const uint32_t self =
+			percpu::current()->index;
+
+		if (__atomic_load_n(
+			&test_target,
+			__ATOMIC_ACQUIRE
+		) != self) {
+			return;
+		}
+
+		__atomic_store_n(
+			&test_target,
+			UINT32_MAX,
+			__ATOMIC_RELAXED
+		);
+
+		__atomic_store_n(
+			&test_entered,
+			true,
+			__ATOMIC_RELEASE
+		);
+
+		uint64_t removed = 0;
+
+		// This will deliberately contend with the BSP.
+		test_ok =
+			unmap_page(TEST_VA, removed) &&
+			removed == test_page_a &&
+			map_page(TEST_VA, test_page_b);
+
+		if (test_ok) {
+			Translation translation {};
+
+			test_ok =
+				translate(TEST_VA, translation) &&
+				translation.physical == test_page_b &&
+				*reinterpret_cast<
+					const volatile uint64_t*
+				>(TEST_VA) == TEST_B;
+		}
+
+		__atomic_store_n(
+			&test_done,
+			true,
+			__ATOMIC_RELEASE
+		);
+	}
+
+	bool initialise_smp_test() {
+		return interrupts::install(
+			ipi::PAGING_TEST_VECTOR,
+			test_handler,
+			{test_begin, nullptr}
+		);
+	}
+
+	static void test_require(
+		bool condition,
+		const char* message
+	) {
+		if (!condition) {
+			kernel::panic(
+				message,
+				kernel::PanicCode::PagingInitialisation
+			);
+		}
+	}
+
+	static bool wait_for_test(
+		const bool& flag
+	) {
+		for (uint32_t i = 0;
+			i < 50'000'000;
+			++i) {
+
+			if (__atomic_load_n(
+				&flag,
+				__ATOMIC_ACQUIRE
+			)) {
+				return true;
+			}
+
+			tlb::poll_pending();
+
+			asm volatile("pause" ::: "memory");
+		}
+
+		return false;
+	}
+
+	static void test_cpu(
+		uint32_t index,
+		bool keep_mapping
+	) {
+		namespace phys = memory::physical;
+
+		const auto before = phys::free_pages();
+
+		Translation translation {};
+
+		test_require(
+			!translate(TEST_VA, translation) &&
+			!translate(TEST_KEEP, translation),
+			"SMP paging test area occupied"
+		);
+
+		test_require(
+			phys::allocate_page(test_page_a) &&
+			phys::allocate_page(test_page_b),
+			"SMP paging test allocation failed"
+		);
+
+		*reinterpret_cast<volatile uint64_t*>(
+			DIRECT_MAP_OFFSET + test_page_a
+		) = TEST_A;
+
+		*reinterpret_cast<volatile uint64_t*>(
+			DIRECT_MAP_OFFSET + test_page_b
+		) = TEST_B;
+
+		test_require(
+			map_page(TEST_VA, test_page_a),
+			"SMP paging test mapping failed"
+		);
+
+		if (keep_mapping) {
+			test_require(
+				map_page(TEST_KEEP, test_page_b),
+				"SMP paging keeper mapping failed"
+			);
+		}
+
+		// Prime the BSP's TLB with the original mapping.
+		test_require(
+			*reinterpret_cast<
+				const volatile uint64_t*
+			>(TEST_VA) == TEST_A,
+			"SMP paging test initial read failed"
+		);
+
+		__atomic_store_n(
+			&test_entered,
+			false,
+			__ATOMIC_RELAXED
+		);
+
+		__atomic_store_n(
+			&test_done,
+			false,
+			__ATOMIC_RELAXED
+		);
+
+		test_ok = false;
+
+		const auto* cpu =
+			smp::processor_at(index);
+
+		test_require(
+			cpu != nullptr,
+			"Invalid paging test CPU"
+		);
+
+		{
+			// Deliberately prevent the AP from
+			// acquiring the paging lock.
+			IrqSpinGuard guard(paging_lock);
+
+			__atomic_store_n(
+				&test_target,
+				index,
+				__ATOMIC_RELEASE
+			);
+
+			if (const char* error =
+				apic::send_fixed(
+					cpu->apic_id,
+					ipi::PAGING_TEST_VECTOR
+				)) {
+
+				kernel::panic(
+					error,
+					kernel::PanicCode::PagingInitialisation
+				);
+			}
+
+			test_require(
+				wait_for_test(test_entered),
+				"AP did not enter paging test"
+			);
+
+			// The AP is trying to acquire our lock
+			// with interrupts disabled.
+			//
+			// Shoot down a different address so the
+			// BSP's original TEST_VA translation
+			// remains available for the reverse test.
+			tlb::invalidate_local(
+				TEST_KEEP,
+				false
+			);
+
+			if (const char* error =
+				tlb::shootdown(
+					TEST_KEEP,
+					false
+				)) {
+
+				kernel::panic(
+					error,
+					kernel::PanicCode::PagingInitialisation
+				);
+			}
+
+			// Crucially, the AP must acknowledge
+			// BEFORE we release the paging lock.
+		}
+
+		// The AP can now acquire the paging lock.
+		// While waiting, the BSP services requests
+		// through its own mailbox.
+		test_require(
+			wait_for_test(test_done),
+			"AP paging transaction timed out"
+		);
+
+		test_require(
+			test_ok,
+			"AP paging transaction failed"
+		);
+
+		test_require(
+			*reinterpret_cast<
+				const volatile uint64_t*
+			>(TEST_VA) == TEST_B,
+			"BSP retained stale translation"
+		);
+
+		uint64_t removed = 0;
+
+		test_require(
+			unmap_page(TEST_VA, removed) &&
+			removed == test_page_b,
+			"SMP paging test unmap failed"
+		);
+
+		if (keep_mapping) {
+			test_require(
+				unmap_page(TEST_KEEP, removed) &&
+				removed == test_page_b,
+				"SMP paging keeper removal failed"
+			);
+		}
+
+		test_require(
+			phys::free_page(test_page_a) &&
+			phys::free_page(test_page_b) &&
+			phys::free_pages() == before,
+			"SMP paging test memory leak"
+		);
+
+		kernel::KLog(
+			kernel::LogLevel::Ok,
+			"CPU %u: %s AP shootdown PASSED",
+			index,
+			keep_mapping
+				? "Single-page"
+				: "Page-table reclamation"
+		);
+	}
+
+	void test_smp_mutations() {
+		if (smp::count() < 2) {
+			return;
+		}
+
+		InterruptGuard guard;
+
+		test_require(
+			on_bsp() &&
+			!guard.was_enabled() &&
+			runtime_enabled(),
+			"Invalid SMP paging test environment"
+		);
+
+		for (uint32_t i = 1;
+			i < smp::count();
+			++i) {
+
+			test_cpu(i, true);
+			test_cpu(i, false);
+		}
+
+		kernel::KLog(
+			kernel::LogLevel::Ok,
+			"Multicore paging self-test PASSED"
+		);
+	}
+
+
 
 }

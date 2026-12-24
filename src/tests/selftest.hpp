@@ -18,4 +18,5 @@ namespace selftest {
 	void preemption();
 	void sleeping();
 	void spinlocks();
+	void tlb_shootdowns();
 }

@@ -76,6 +76,7 @@ namespace x86_64::apic {
 	static constexpr uint32_t REG_TIMER_INITIAL = 0x380;
     static Mode active_mode = Mode::Disabled;
     static uint64_t mmio_base = 0;
+	static uint64_t bsp_physical_base = 0;
 
 	struct CpuidResult {
 		uint32_t eax;
@@ -519,6 +520,7 @@ namespace x86_64::apic {
 
 		active_mode = out.mode;
 		mmio_base = x2 ? 0 : mapped_base;
+		bsp_physical_base = out.physical_base;
 
 		return nullptr;
 	}
@@ -893,6 +895,178 @@ namespace x86_64::apic {
 		return (flags & (1ull << 9)) == 0;
 	}
 
+	const char* configure_ap(uint32_t expected_id) {
+		if (!interrupts_disabled() ||
+			active_mode == Mode::Disabled) {
+			return "Invalid AP LAPIC initialisation state";
+		}
+
+		uint64_t base = read_msr(APIC_BASE_MSR);
+
+		if (base & BSP) {
+			return "AP configuration called on BSP";
+		}
+
+		if (active_mode == Mode::XApic &&
+			((base & X2APIC_ENABLE) ||
+			(base & BASE_MASK) != bsp_physical_base ||
+			!mmio_base)) {
+
+			return "AP xAPIC mode/base mismatch";
+		}
+
+		// Enable the local APIC in xAPIC mode first,
+		// if it is currently disabled.
+		if (!(base & APIC_ENABLE)) {
+			if (base & X2APIC_ENABLE) {
+				return "Invalid APIC base state";
+			}
+
+			base |= APIC_ENABLE;
+
+			write_msr(APIC_BASE_MSR, base);
+		}
+
+		// Match the BSP's x2APIC mode if necessary.
+		if (active_mode == Mode::X2Apic &&
+			!(base & X2APIC_ENABLE)) {
+
+			if (!(cpuid(1).ecx & (1u << 21))) {
+				return "AP lacks x2APIC support";
+			}
+
+			base |= X2APIC_ENABLE;
+
+			write_msr(APIC_BASE_MSR, base);
+		}
+
+		const uint64_t expected_mode =
+			APIC_ENABLE |
+			(active_mode == Mode::X2Apic
+				? X2APIC_ENABLE
+				: 0);
+
+		if ((read_msr(APIC_BASE_MSR) &
+			(APIC_ENABLE | X2APIC_ENABLE))
+				!= expected_mode) {
+
+			return "AP LAPIC mode readback failed";
+		}
+
+		const uint32_t raw_id = read(REG_ID);
+
+		const uint32_t id =
+			active_mode == Mode::X2Apic
+				? raw_id
+				: raw_id >> 24;
+
+		if (id != expected_id) {
+			return "AP LAPIC ID mismatch";
+		}
+
+		const uint32_t count =
+			((read(REG_VERSION) >> 16) & 0xFF) + 1;
+
+		if (count < 4 || count > 7) {
+			return "Unsupported AP LVT count";
+		}
+
+		Configuration scratch {};
+
+		if (!mask_lvt(
+				REG_LVT_ERROR,
+				ERROR_VECTOR,
+				scratch
+			) ||
+			!mask_lvt(
+				REG_LVT_TIMER,
+				TIMER_VECTOR,
+				scratch
+			) ||
+			!mask_lvt(
+				REG_LVT_LINT0,
+				DORMANT_VECTOR,
+				scratch,
+				false,
+				true
+			) ||
+			!mask_lvt(
+				REG_LVT_LINT1,
+				DORMANT_VECTOR,
+				scratch,
+				false,
+				true
+			)) {
+
+			return "AP LVT masking failed";
+		}
+
+		if (count >= 5 &&
+			!mask_lvt(
+				REG_LVT_PERF,
+				DORMANT_VECTOR,
+				scratch,
+				false,
+				true
+			)) {
+
+			return "AP performance LVT masking failed";
+		}
+
+		if (count >= 6 &&
+			!mask_lvt(
+				REG_LVT_THERMAL,
+				DORMANT_VECTOR,
+				scratch,
+				false,
+				true
+			)) {
+
+			return "AP thermal LVT masking failed";
+		}
+
+		if (count >= 7 &&
+			!mask_lvt(
+				REG_LVT_CMCI,
+				DORMANT_VECTOR,
+				scratch
+			)) {
+
+			return "AP CMCI masking failed";
+		}
+
+		// Stop the local timer.
+		write(REG_TIMER_INITIAL, 0);
+
+		// Accept all interrupt priority classes.
+		write(REG_TPR, 0);
+
+		// Verify that no unexpected interrupts
+		// are pending or already being serviced.
+		for (unsigned i = 0; i < 8; ++i) {
+			if (read(REG_ISR + i * 16) ||
+				read(REG_IRR + i * 16)) {
+
+				return "Unexpected pending AP interrupts";
+			}
+		}
+
+		// Software-enable the local APIC.
+		write(
+			REG_SVR,
+			SPURIOUS_VECTOR | (1u << 8)
+		);
+
+		if ((read(REG_SVR) & 0x11FF) != 0x1FF ||
+			(read(REG_TPR) & 0xFF) != 0 ||
+			read(REG_TIMER_INITIAL)) {
+
+			return "AP LAPIC readback failed";
+		}
+
+		return nullptr;
+	}
+
 	static constexpr uint32_t REG_ICR_LOW  = 0x300;
 	static constexpr uint32_t REG_ICR_HIGH = 0x310;
 
@@ -925,20 +1099,18 @@ namespace x86_64::apic {
 		return false;
 	}
 
-	static const char* send_boot_ipi(
+	static const char* send_physical_ipi(
 		uint32_t destination,
 		uint32_t command
 	) {
-		const uint64_t base = read_msr(APIC_BASE_MSR);
+	const uint64_t base = read_msr(APIC_BASE_MSR);
 
-		if (!interrupts_disabled() ||
-			!(base & BSP) ||
-			!(base & APIC_ENABLE) ||
-			active_mode == Mode::Disabled ||
-			((base & X2APIC_ENABLE) != 0) !=
-				(active_mode == Mode::X2Apic)) {
-
-			return "Startup IPI requires BSP LAPIC with IF clear";
+	if (!interrupts_disabled() ||
+		!(base & APIC_ENABLE) ||
+		active_mode == Mode::Disabled ||
+		((base & X2APIC_ENABLE) != 0) !=
+			(active_mode == Mode::X2Apic)) {
+			return "Startup IPI requires LAPIC with IF clear";
 		}
 
 		if (!kernel::time::healthy()) {
@@ -995,6 +1167,20 @@ namespace x86_64::apic {
 		return nullptr;
 	}
 
+	static const char* send_boot_ipi(
+		uint32_t destination,
+		uint32_t command
+	) {
+		if (!(read_msr(APIC_BASE_MSR) & BSP)) {
+			return "AP startup IPI requires BSP";
+		}
+
+		return send_physical_ipi(
+			destination,
+			command
+		);
+	}
+
 	const char* send_init(uint32_t destination) {
 		return send_boot_ipi(
 			destination,
@@ -1014,6 +1200,30 @@ namespace x86_64::apic {
 			destination,
 			ICR_ASSERT | ICR_STARTUP | vector
 		);
+	}
+
+	const char* send_fixed(
+		uint32_t destination,
+		uint8_t vector
+	) {
+		if (vector < 0x20 || vector >= 0xFE) {
+			return "Invalid fixed IPI vector";
+		}
+
+		return send_physical_ipi(
+			destination,
+			ICR_ASSERT | uint32_t(vector)
+		);
+	}
+
+	bool in_service(uint8_t vector) {
+		const uint32_t offset =
+			REG_ISR + (vector / 32) * 16;
+
+		const uint32_t bit =
+			1u << (vector % 32);
+
+		return (read(offset) & bit) != 0;
 	}
 
 	static void disarm_timer() {

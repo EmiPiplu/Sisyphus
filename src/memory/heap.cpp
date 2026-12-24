@@ -105,7 +105,7 @@ namespace memory::heap {
     }
 
     static bool grow(size_t size) {
-		if (x86_64::paging::mutations_sealed()) {
+		if (!x86_64::paging::mutations_allowed()) {
 			return false;
 		}
         Block* last = head;
