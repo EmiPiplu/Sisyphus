@@ -1,7 +1,7 @@
 #include "exceptions.hpp"
 #include "exception_frame.hpp"
 #include "exception_info.hpp"
-#include "../../panic.hpp"
+#include <panic.hpp>
 
 extern "C" [[noreturn]]
 void sisyphus_exception_handler(

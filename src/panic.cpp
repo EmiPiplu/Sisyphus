@@ -1,10 +1,10 @@
 #include "panic.hpp"
 
-#include "arch/x86_64/serial.hpp"
-#include "arch/x86_64/exception_dump.hpp"
-#include "arch/x86_64/registers.hpp"
-#include "arch/x86_64/panic_smp.hpp"
-#include "graphics/panic_screen.hpp"
+#include <arch/x86_64/serial.hpp>
+#include <arch/x86_64/exception_dump.hpp>
+#include <arch/x86_64/registers.hpp>
+#include <arch/x86_64/panic_smp.hpp>
+#include <graphics/panic_screen.hpp>
 
 namespace kernel {
 

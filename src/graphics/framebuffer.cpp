@@ -1,5 +1,5 @@
 #include "framebuffer.hpp"
-#include "../boot/framebuffer.hpp"
+#include <boot/framebuffer.hpp>
 
 #include <stddef.h>
 

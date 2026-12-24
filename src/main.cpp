@@ -1,19 +1,19 @@
-#include "arch/x86_64/serial.hpp"
-#include "arch/x86_64/idle.hpp"
-#include "boot/boot_snapshot.hpp"
+#include <arch/x86_64/serial.hpp>
+#include <arch/x86_64/idle.hpp>
+#include <boot/boot_snapshot.hpp>
 #include "config.hpp"
 #include "init.hpp"
 #include "log.hpp"
-#include "tests/selftest.hpp"
+#include <tests/selftest.hpp>
 #include "panic.hpp"
-#include "sched/scheduler.hpp"
-#include "graphics/statusbar.hpp"
-#include "arch/x86_64/ipi.hpp"
-#include "arch/x86_64/paging.hpp"
-#include "arch/x86_64/smp.hpp"
-#include "arch/x86_64/apic.hpp"
-#include "arch/x86_64/panic_smp.hpp"
-#include "sync/output_guard.hpp"
+#include <sched/scheduler.hpp>
+#include <graphics/statusbar.hpp>
+#include <arch/x86_64/ipi.hpp>
+#include <arch/x86_64/paging.hpp>
+#include <arch/x86_64/smp.hpp>
+#include <arch/x86_64/apic.hpp>
+#include <arch/x86_64/panic_smp.hpp>
+#include <sync/output_guard.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {

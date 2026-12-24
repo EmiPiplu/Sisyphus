@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../panic.hpp"
+#include <panic.hpp>
 
 namespace graphics::panic_screen {
 

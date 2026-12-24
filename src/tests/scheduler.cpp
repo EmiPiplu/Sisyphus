@@ -1,7 +1,7 @@
-#include "../sched/scheduler.hpp"
+#include <sched/scheduler.hpp>
 
-#include "../log.hpp"
-#include "../panic.hpp"
+#include <log.hpp>
+#include <panic.hpp>
 
 namespace selftest {
 

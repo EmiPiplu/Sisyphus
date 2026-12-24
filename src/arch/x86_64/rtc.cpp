@@ -1,11 +1,11 @@
 #include "rtc.hpp"
 
 #include "io.hpp"
-#include "../../sync/spinlock.hpp"
+#include <sync/spinlock.hpp>
 
 
-#include "../../acpi/tables.hpp"
-#include "../../time/clocksource.hpp"
+#include <acpi/tables.hpp>
+#include <time/clocksource.hpp>
 
 namespace x86_64::rtc {
 

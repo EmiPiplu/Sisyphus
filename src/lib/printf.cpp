@@ -4,10 +4,10 @@
 #include <stdint.h>
 #include <limits.h>
 
-#include "../arch/x86_64/serial.hpp"
-#include "../graphics/console.hpp"
-#include "../graphics/console_raw.hpp"
-#include "../sync/output_guard.hpp"
+#include <arch/x86_64/serial.hpp>
+#include <graphics/console.hpp>
+#include <graphics/console_raw.hpp>
+#include <sync/output_guard.hpp>
 
 namespace kernel {
 

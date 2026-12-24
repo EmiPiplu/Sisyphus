@@ -1,8 +1,8 @@
 #include "tables.hpp"
 
-#include "../boot/boot_snapshot.hpp"
-#include "../boot/boot_protocol.hpp"
-#include "../arch/x86_64/paging.hpp"
+#include <boot/boot_snapshot.hpp>
+#include <boot/boot_protocol.hpp>
+#include <arch/x86_64/paging.hpp>
 
 namespace acpi {
 

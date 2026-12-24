@@ -1,10 +1,10 @@
-#include "../arch/x86_64/paging.hpp"
-#include "../arch/x86_64/tlb.hpp"
-#include "../arch/x86_64/smp.hpp"
+#include <arch/x86_64/paging.hpp>
+#include <arch/x86_64/tlb.hpp>
+#include <arch/x86_64/smp.hpp>
 
-#include "../memory/physical.hpp"
-#include "../log.hpp"
-#include "../panic.hpp"
+#include <memory/physical.hpp>
+#include <log.hpp>
+#include <panic.hpp>
 
 namespace selftest {
 

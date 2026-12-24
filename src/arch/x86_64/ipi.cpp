@@ -6,8 +6,8 @@
 #include "smp.hpp"
 #include "registers.hpp"
 
-#include "../../time/clocksource.hpp"
-#include "../../log.hpp"
+#include <time/clocksource.hpp>
+#include <log.hpp>
 
 namespace x86_64::ipi {
 

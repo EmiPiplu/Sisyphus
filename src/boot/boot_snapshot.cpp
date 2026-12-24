@@ -1,7 +1,7 @@
 #include "boot_snapshot.hpp"
 
 #include "boot_protocol.hpp"
-#include "../arch/x86_64/serial.hpp"
+#include <arch/x86_64/serial.hpp>
 #include "kernel_image.hpp"
 #include "boot_stack.hpp"
 #include "paging_info.hpp"

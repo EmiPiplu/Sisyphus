@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../time/calendar.hpp"
+#include <time/calendar.hpp>
 
 namespace x86_64::rtc {
 

@@ -1,9 +1,9 @@
 #include "clocksource.hpp"
 
-#include "../arch/x86_64/hpet.hpp"
-#include "../arch/x86_64/tsc.hpp"
-#include "../arch/x86_64/smp.hpp"
-#include "../sync/spinlock.hpp"
+#include <arch/x86_64/hpet.hpp>
+#include <arch/x86_64/tsc.hpp>
+#include <arch/x86_64/smp.hpp>
+#include <sync/spinlock.hpp>
 
 namespace kernel::time {
 

@@ -2,7 +2,7 @@
 #include "interrupt_guard.hpp"
 #include "panic_smp.hpp"
 
-#include "../../panic.hpp"
+#include <panic.hpp>
 
 extern "C" [[noreturn]]
 void sisyphus_exception_handler(

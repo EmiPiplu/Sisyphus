@@ -2,10 +2,10 @@
 #include "framebuffer.hpp"
 #include "font.hpp"
 
-#include "../arch/x86_64/exception_frame.hpp"
-#include "../arch/x86_64/tss.hpp"
-#include "../lib/printf.hpp"
-#include "../panic/mascot.hpp"
+#include <arch/x86_64/exception_frame.hpp>
+#include <arch/x86_64/tss.hpp>
+#include <lib/printf.hpp>
+#include <panic/mascot.hpp>
 
 namespace graphics::panic_screen {
 

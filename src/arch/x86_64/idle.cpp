@@ -3,9 +3,9 @@
 #include "apic.hpp"
 #include "tsc.hpp"
 
-#include "../../time/clocksource.hpp"
-#include "../../log.hpp"
-#include "../../panic.hpp"
+#include <time/clocksource.hpp>
+#include <log.hpp>
+#include <panic.hpp>
 
 namespace x86_64 {
 

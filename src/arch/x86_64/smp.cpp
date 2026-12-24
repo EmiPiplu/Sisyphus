@@ -2,24 +2,24 @@
 #include "apic.hpp"
 #include "panic_smp.hpp"
 #include "tlb.hpp"
-#include "../../log.hpp"
+#include <log.hpp>
 #include "ipi.hpp"
 #include "exceptions.hpp"
-#include "../../boot/interrupt_topology.hpp"
-#include "../../boot/boot_protocol.hpp"
+#include <boot/interrupt_topology.hpp>
+#include <boot/boot_protocol.hpp>
 #include "paging.hpp"
-#include "../../memory/physical.hpp"
-#include "../../boot/boot_snapshot.hpp"
-#include "../../lib/memory.hpp"
+#include <memory/physical.hpp>
+#include <boot/boot_snapshot.hpp>
+#include <lib/memory.hpp>
 #include "registers.hpp"
 #include "gdt.hpp"
-#include "../../memory/heap.hpp"
-#include "../../time/clocksource.hpp"
+#include <memory/heap.hpp>
+#include <time/clocksource.hpp>
 #include "percpu.hpp"
 #include <stddef.h>
-#include "../../sync/spinlock.hpp"
-#include "../../config.hpp"
-#include "../../panic.hpp"
+#include <sync/spinlock.hpp>
+#include <config.hpp>
+#include <panic.hpp>
 
 extern "C" {
     extern const uint8_t ap_trampoline_start[];

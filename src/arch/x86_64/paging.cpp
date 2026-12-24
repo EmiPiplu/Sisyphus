@@ -9,18 +9,18 @@
 #include "tlb.hpp"
 #include "smp.hpp"
 #include "interrupt_guard.hpp"
-#include "../../memory/physical.hpp"
-#include "../../panic.hpp"
-#include "../../boot/boot_snapshot.hpp"
-#include "../../boot/boot_protocol.hpp"
-#include "../../boot/memory_map.hpp"
-#include "../../sync/spinlock.hpp"
+#include <memory/physical.hpp>
+#include <panic.hpp>
+#include <boot/boot_snapshot.hpp>
+#include <boot/boot_protocol.hpp>
+#include <boot/memory_map.hpp>
+#include <sync/spinlock.hpp>
 #include "apic.hpp"
 #include "interrupts.hpp"
 #include "percpu.hpp"
 #include "ipi.hpp"
 
-#include "../../log.hpp"
+#include <log.hpp>
 
 namespace x86_64::paging {
 

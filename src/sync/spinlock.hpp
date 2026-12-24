@@ -1,8 +1,8 @@
 #pragma once
 
 #include <stdint.h>
-#include "../arch/x86_64/interrupt_guard.hpp"
-#include "../arch/x86_64/tlb.hpp"
+#include <arch/x86_64/interrupt_guard.hpp>
+#include <arch/x86_64/tlb.hpp>
 
 namespace kernel::sync {
 

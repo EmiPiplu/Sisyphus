@@ -1,6 +1,6 @@
 #include "mascot.hpp"
 
-#include "../graphics/primitives.hpp"
+#include <graphics/primitives.hpp>
 
 namespace kernel::panic_mascot {
 

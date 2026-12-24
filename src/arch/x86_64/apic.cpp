@@ -2,11 +2,11 @@
 #include "registers.hpp"
 #include "interrupts.hpp"
 #include "hpet.hpp"
-#include "../../time/clocksource.hpp"
-#include "../../panic.hpp"
+#include <time/clocksource.hpp>
+#include <panic.hpp>
 
-#include "../../boot/interrupt_topology.hpp"
-#include "../../boot/boot_protocol.hpp"
+#include <boot/interrupt_topology.hpp>
+#include <boot/boot_protocol.hpp>
 
 namespace x86_64::apic {
 

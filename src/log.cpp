@@ -1,7 +1,7 @@
 #include "log.hpp"
-#include "lib/printf.hpp"
-#include "graphics/console_raw.hpp"
-#include "sync/output_guard.hpp"
+#include <lib/printf.hpp>
+#include <graphics/console_raw.hpp>
+#include <sync/output_guard.hpp>
 
 namespace kernel {
 

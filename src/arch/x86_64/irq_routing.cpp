@@ -1,8 +1,8 @@
 #include "irq_routing.hpp"
 #include "ioapic.hpp"
 
-#include "../../boot/interrupt_topology.hpp"
-#include "../../boot/boot_protocol.hpp"
+#include <boot/interrupt_topology.hpp>
+#include <boot/boot_protocol.hpp>
 
 namespace x86_64::irq_routing {
 

@@ -1,5 +1,5 @@
 #include "selftest.hpp"
-#include "../log.hpp"
+#include <log.hpp>
 
 namespace selftest {
 

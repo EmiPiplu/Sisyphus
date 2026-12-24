@@ -1,7 +1,7 @@
 #include "hpet.hpp"
 
-#include "../../acpi/tables.hpp"
-#include "../../boot/boot_protocol.hpp"
+#include <acpi/tables.hpp>
+#include <boot/boot_protocol.hpp>
 
 namespace x86_64::hpet {
 

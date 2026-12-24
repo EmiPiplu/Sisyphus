@@ -1,13 +1,13 @@
 #include "scheduler.hpp"
 
-#include "../arch/x86_64/exception_frame.hpp"
-#include "../arch/x86_64/gdt.hpp"
-#include "../arch/x86_64/interrupts.hpp"
-#include "../arch/x86_64/registers.hpp"
-#include "../arch/x86_64/apic.hpp"
-#include "../arch/x86_64/interrupt_guard.hpp"
-#include "../panic.hpp"
-#include "../time/clocksource.hpp"
+#include <arch/x86_64/exception_frame.hpp>
+#include <arch/x86_64/gdt.hpp>
+#include <arch/x86_64/interrupts.hpp>
+#include <arch/x86_64/registers.hpp>
+#include <arch/x86_64/apic.hpp>
+#include <arch/x86_64/interrupt_guard.hpp>
+#include <panic.hpp>
+#include <time/clocksource.hpp>
 
 #include <stddef.h>
 

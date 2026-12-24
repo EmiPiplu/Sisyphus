@@ -1,6 +1,8 @@
 CXX := clang++
 LD := ld.lld
 
+CPPFLAGS := -Isrc
+
 ASFLAGS := --target=x86_64-unknown-none-elf
 
 CXXFLAGS := --target=x86_64-unknown-none-elf \
@@ -38,11 +40,11 @@ all: $(KERNEL) $(INITRD)
 
 build/%.o: src/%.cpp
 	mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 build/%.o: src/%.S
 	mkdir -p $(dir $@)
-	$(CXX) $(ASFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CPPFLAGS) $(ASFLAGS) -MMD -MP -c $< -o $@
 
 $(INITRD): $(INITRD_FILES) Makefile
 	mkdir -p build
@@ -63,6 +65,5 @@ clean:
 	rm -rf build
 	rm -f ../Sentinel/disk/kernel.elf
 	rm -f ../Sentinel/disk/initrd.img
-    
 
 -include $(OBJECTS:.o=.d)

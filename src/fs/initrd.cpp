@@ -1,5 +1,5 @@
 #include "initrd.hpp"
-#include "../lib/memory.hpp"
+#include <lib/memory.hpp>
 
 namespace initrd {
 

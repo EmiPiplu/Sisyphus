@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "../graphics/framebuffer.hpp"
+#include <graphics/framebuffer.hpp>
 
 namespace kernel::panic_mascot {
 
