@@ -3,7 +3,7 @@
 
 # Editor configuration
 /.vscode/
-
+/tools/
 # Debugging artifacts
 *.log
 *.dump

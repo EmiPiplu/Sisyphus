@@ -1,3 +1,4 @@
+#include "vectors.hpp"
 #include "interrupts.hpp"
 #include "interrupt_guard.hpp"
 #include <arch/x86_64/smp/panic_smp.hpp>
@@ -19,7 +20,7 @@ namespace x86_64::interrupts {
 		ResumeSelector resume;
 	};
 
-    static Binding bindings[256] {};
+    static Binding bindings[vectors::COUNT] {};
 
     bool install(
 		uint8_t vector,
@@ -27,7 +28,7 @@ namespace x86_64::interrupts {
 		ControllerOps controller,
 		ResumeSelector resume
 	) {
-		if (vector < 32 ||
+		if (vector < vectors::EXCEPTION_LIMIT ||
 			!handler ||
 			bindings[vector].handler) {
 			return false;
@@ -43,7 +44,7 @@ namespace x86_64::interrupts {
 	}
 
     bool remove(uint8_t vector) {
-        if (vector < 32 ||
+        if (vector < vectors::EXCEPTION_LIMIT ||
             !bindings[vector].handler) {
             return false;
         }
@@ -54,15 +55,15 @@ namespace x86_64::interrupts {
     }
 
     ExceptionFrame* dispatch(ExceptionFrame* frame) {
-        if (frame->vector == 2 && panic_smp::handle_nmi()) {
+        if (frame->vector == vectors::NMI && panic_smp::handle_nmi()) {
             return frame;
         }
 
-		if (frame->vector < 32) {
+		if (frame->vector < vectors::EXCEPTION_LIMIT) {
 			sisyphus_exception_handler(frame);
 		}
 
-		if (frame->vector >= 256) {
+		if (frame->vector >= vectors::COUNT) {
 			kernel::panic(
 				"Invalid interrupt vector",
 				kernel::PanicCode::ProcessorException,
@@ -117,7 +118,7 @@ namespace x86_64::interrupts {
 	) {
 		InterruptGuard guard;
 
-		if (vector < 32 ||
+		if (vector < vectors::EXCEPTION_LIMIT ||
 			!resume ||
 			!bindings[vector].handler ||
 			bindings[vector].resume) {
@@ -130,126 +131,6 @@ namespace x86_64::interrupts {
 		return true;
 	}
 
-    // ======================================
-    // Interrupt delivery self-test
-    // ======================================
-
-    static constexpr uint8_t TEST_VECTOR = 0xF0;
-
-    static uint32_t trace = 0;
-
-    static bool accept_test = true;
-
-    static void record(uint32_t event) {
-        const uint32_t old =
-            __atomic_load_n(
-                &trace,
-                __ATOMIC_RELAXED
-            );
-
-        __atomic_store_n(
-            &trace,
-            (old << 4) | event,
-            __ATOMIC_RELAXED
-        );
-    }
-
-    static bool test_begin(uint8_t vector) {
-
-        record(1);
-
-        return vector == TEST_VECTOR &&
-               accept_test;
-    }
-
-    static void test_handler(
-        const ExceptionFrame& frame
-    ) {
-        record(
-            frame.vector == TEST_VECTOR
-                ? 2
-                : 0xF
-        );
-    }
-
-    static void test_end(uint8_t vector) {
-
-        record(
-            vector == TEST_VECTOR
-                ? 3
-                : 0xF
-        );
-    }
-
-    static uint32_t run_test() {
-
-        __atomic_store_n(
-            &trace,
-            0,
-            __ATOMIC_RELAXED
-        );
-
-        asm volatile(
-            "int $0xF0"
-            ::: "memory", "cc"
-        );
-
-        return __atomic_load_n(
-            &trace,
-            __ATOMIC_RELAXED
-        );
-    }
-
-    bool self_test() {
-
-        // Test 1:
-        // Ordinary software interrupt.
-        if (!install(
-            TEST_VECTOR,
-            test_handler
-        )) {
-            return false;
-        }
-
-        const bool software_ok =
-            run_test() == 0x2;
-
-        remove(TEST_VECTOR);
-
-        if (!software_ok) {
-            return false;
-        }
-
-        // Install a simulated controller.
-        if (!install(
-            TEST_VECTOR,
-            test_handler,
-            {
-                test_begin,
-                test_end
-            }
-        )) {
-            return false;
-        }
-
-        // Test 2:
-        // Accepted hardware-style delivery.
-        accept_test = true;
-
-        const bool accepted_ok =
-            run_test() == 0x123;
-
-        // Test 3:
-        // Rejected interrupt delivery.
-        accept_test = false;
-
-        const bool rejected_ok =
-            run_test() == 0x1;
-
-        remove(TEST_VECTOR);
-
-        return accepted_ok && rejected_ok;
-    }
 
 }
 

@@ -1,23 +1,20 @@
 #include "gdt.hpp"
+#include "descriptors.hpp"
+
 #include <drivers/serial/serial.hpp>
 
 namespace x86_64::gdt {
 
-    alignas(16) static uint64_t table[] = {
-        0x0000000000000000ull,
-        0x00AF9B000000FFFFull,
-        0x00CF93000000FFFFull,
-
-        0, // TSS descriptor, lower 64 bits
-        0, // TSS descriptor, upper 64 bits
-    };
-
     void init() {
-        const DescriptorTablePointer gdtr {
-            static_cast<uint16_t>(sizeof(table) - 1),
-            reinterpret_cast<uint64_t>(table)
-        };
+        auto& table =
+            descriptors::bsp_tables().gdt;
 
+        descriptors::prepare_gdt(table);
+
+        const auto gdtr =
+            descriptors::pointer(table);
+
+        // The BSP must replace its inherited segment state.
         asm volatile(
             "lgdt %0\n\t"
 
@@ -40,22 +37,18 @@ namespace x86_64::gdt {
     }
 
     bool verify() {
-        DescriptorTablePointer actual {};
+        const auto expected = descriptors::pointer(
+            descriptors::bsp_tables().gdt
+        );
 
-        uint16_t cs;
-        uint16_t ds;
-        uint16_t es;
-        uint16_t ss;
+        const auto actual =
+            descriptors::read_gdt();
 
-        asm volatile("sgdt %0" : "=m"(actual));
-
-        asm volatile("movw %%cs, %0" : "=r"(cs));
-        asm volatile("movw %%ds, %0" : "=r"(ds));
-        asm volatile("movw %%es, %0" : "=r"(es));
-        asm volatile("movw %%ss, %0" : "=r"(ss));
+        const auto segments =
+            descriptors::read_segments();
 
         serial::write("  Expected base: ");
-        serial::hex(reinterpret_cast<uint64_t>(table));
+        serial::hex(expected.base);
         serial::write("\n");
 
         serial::write("  Actual base:   ");
@@ -67,48 +60,43 @@ namespace x86_64::gdt {
         serial::write("\n");
 
         serial::write("  CS: ");
-        serial::hex(cs);
+        serial::hex(segments.cs);
         serial::write("\n");
 
         serial::write("  DS: ");
-        serial::hex(ds);
+        serial::hex(segments.ds);
         serial::write("\n");
 
         serial::write("  ES: ");
-        serial::hex(es);
+        serial::hex(segments.es);
         serial::write("\n");
 
         serial::write("  SS: ");
-        serial::hex(ss);
+        serial::hex(segments.ss);
         serial::write("\n");
 
-        return actual.base ==
-                reinterpret_cast<uint64_t>(table)
-            && actual.limit == sizeof(table) - 1
-            && cs == KERNEL_CODE
-            && ds == KERNEL_DATA
-            && es == KERNEL_DATA
-            && ss == KERNEL_DATA;
+        return descriptors::same_pointer(
+                actual,
+                expected
+            )
+            && descriptors::kernel_segments(segments);
     }
 
     void install_tss_descriptor(
         uint64_t base,
         uint32_t limit
     ) {
-        table[3] =
-            (limit & 0xFFFFull)
-            | ((base & 0xFFFFFFull) << 16)
-            | (0x89ull << 40)
-            | ((static_cast<uint64_t>(limit >> 16) & 0xFull) << 48)
-            | (((base >> 24) & 0xFFull) << 56);
-
-        table[4] = base >> 32;
+        descriptors::install_tss_descriptor(
+            descriptors::bsp_tables().gdt,
+            base,
+            limit
+        );
     }
 
     uint8_t tss_access_byte() {
-        const volatile uint64_t* descriptor = &table[3];
-
-        return static_cast<uint8_t>(*descriptor >> 40);
+        return descriptors::tss_access_byte(
+            descriptors::bsp_tables().gdt
+        );
     }
 
 }

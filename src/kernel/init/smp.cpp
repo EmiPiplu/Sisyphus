@@ -1,0 +1,190 @@
+#include "init.hpp"
+#include <arch/x86_64/interrupts/vectors.hpp>
+#include <config.hpp>
+#include <tests/selftest.hpp>
+#include <kernel/panic/panic.hpp>
+#include <kernel/log/log.hpp>
+#include <arch/x86_64/smp/smp.hpp>
+
+namespace kernel::init {
+
+void smp_paging() {
+    if (!x86_64::smp::trampoline_page()) {
+        return;
+    }
+
+    if (const char* error =
+            x86_64::smp::prepare_paging()) {
+
+        KLog(
+            LogLevel::Warn,
+            "AP bootstrap paging: %s",
+            error
+        );
+
+        return;
+    }
+
+    const auto* page =
+        x86_64::smp::trampoline_page();
+
+    KLog(
+        LogLevel::Info,
+        "Kernel CR3: %016llx",
+        static_cast<unsigned long long>(
+            page->kernel_cr3
+        )
+    );
+
+    KLog(
+        LogLevel::Info,
+        "AP bootstrap CR3: %016llx",
+        static_cast<unsigned long long>(
+            page->bootstrap_cr3
+        )
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "AP bootstrap identity mapping verified"
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "AP startup parameters verified at offset 0x%x",
+        page->parameter_offset
+    );
+
+    KLog(
+        LogLevel::Ok,
+        "Permanent AP contexts prepared: %u",
+        x86_64::smp::count() - 1
+    );
+
+    KLog(
+        LogLevel::Info,
+        "CPU 1 handoff prepared"
+    );
+}
+
+void smp_startup() {
+    namespace smp = x86_64::smp;
+
+    const uint32_t total = smp::count();
+
+    if (total < 2) {
+        return;
+    }
+
+    const auto* page = smp::trampoline_page();
+
+    if (!page || !page->parameters_ready) {
+        KLog(
+            LogLevel::Warn,
+            "SMP startup skipped: trampoline not ready"
+        );
+
+        return;
+    }
+
+    uint32_t online = 1;
+
+    for (uint32_t i = 1; i < total; ++i) {
+        const auto* cpu = smp::processor_at(i);
+
+        KLog(
+            LogLevel::Info,
+            "Starting CPU %u (APIC ID=%u)",
+            i,
+            cpu->apic_id
+        );
+
+        smp::StartupReport report {};
+
+        const char* error = smp::start_ap(
+            i,
+            report
+        );
+
+        KLog(
+            LogLevel::Debug,
+            "  SIPIs=%u, marker=0x%08x (%s), stage=%s",
+            report.sipis,
+            report.marker,
+            smp::marker_name(report.marker),
+            smp::stage_name(report.stage)
+        );
+
+        if (report.observed_id != UINT32_MAX) {
+            KLog(
+                LogLevel::Debug,
+                "  Observed APIC ID=%u",
+                report.observed_id
+            );
+        }
+
+        if (report.stage == smp::ApStage::Parked ||
+            report.stage == smp::ApStage::Failed) {
+
+            KLog(
+                LogLevel::Debug,
+                "  Per-CPU GS: %s",
+                report.gs_verified
+                    ? "verified"
+                    : "FAILED"
+            );
+
+            if constexpr (config::RUN_SELF_TESTS) {
+                KLog(
+                    LogLevel::Debug,
+                    "  Cross-CPU try-lock: %s",
+                    report.lock_probe_ok
+                        ? "PASSED"
+                        : "FAILED"
+                );
+            }
+        }
+
+        if (error) {
+            KLog(
+                LogLevel::Warn,
+                "CPU %u startup failed: %s",
+                i,
+                error
+            );
+
+            KLog(
+                LogLevel::Warn,
+                "Stopping AP startup; trampoline retained"
+            );
+
+            break;
+        }
+
+        if constexpr (config::RUN_SELF_TESTS) {
+            KLog(
+                LogLevel::Ok,
+                "  Cross-CPU allocator probe PASSED"
+            );
+        }
+
+        ++online;
+
+        KLog(
+            LogLevel::Ok,
+            "CPU %u online (parked)",
+            i
+        );
+    }
+
+    KLog(
+        online == total
+            ? LogLevel::Ok
+            : LogLevel::Warn,
+        "SMP bringup complete: %u/%u CPUs online",
+        online,
+        total
+    );
+}
+
+}

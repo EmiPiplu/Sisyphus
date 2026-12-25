@@ -1,4 +1,5 @@
 #include "rtc.hpp"
+#include "rtc_decode.hpp"
 
 #include <arch/x86_64/io.hpp>
 #include <kernel/sync/spinlock.hpp>
@@ -10,6 +11,11 @@
 namespace x86_64::rtc {
 
     namespace clock = kernel::time;
+
+    using detail::Raw;
+    using detail::BINARY;
+    using detail::HOUR_24;
+    using detail::decode;
 
     static constinit kernel::sync::SpinLock rtc_lock {};
 
@@ -24,23 +30,7 @@ namespace x86_64::rtc {
     static constexpr uint8_t UIP = 0x80;
     static constexpr uint8_t SET = 0x80;
 
-    static constexpr uint8_t BINARY = 0x04;
-    static constexpr uint8_t HOUR_24 = 0x02;
-
     static constexpr uint8_t VALID_RAM = 0x80;
-
-    struct Raw {
-        uint8_t second;
-        uint8_t minute;
-        uint8_t hour;
-
-        uint8_t day;
-        uint8_t month;
-        uint8_t year;
-        uint8_t century;
-
-        uint8_t status_b;
-    };
 
     enum class Sample {
         Valid,
@@ -125,100 +115,6 @@ namespace x86_64::rtc {
             a.century == b.century &&
 
             a.status_b == b.status_b;
-    }
-    static bool number(
-        uint8_t raw,
-        bool binary,
-        uint8_t& out
-    ) {
-        if (binary) {
-            out = raw;
-
-            return true;
-        }
-
-        const uint8_t high = raw >> 4;
-        const uint8_t low = raw & 0xF;
-
-        if (high > 9 || low > 9) {
-            return false;
-        }
-
-        out = high * 10 + low;
-
-        return true;
-    }
-    static bool decode(
-        const Raw& raw,
-        bool has_century,
-        clock::DateTime& out
-    ) {
-        const bool binary =
-            (raw.status_b & BINARY) != 0;
-
-        const bool hour_24 =
-            (raw.status_b & HOUR_24) != 0;
-
-        const bool pm =
-            !hour_24 && (raw.hour & 0x80);
-
-        clock::DateTime dt {};
-
-        uint8_t year = 0;
-
-        // Fallback when no century register exists.
-        uint8_t century = 20;
-
-        if (!number(
-                raw.second, binary, dt.second
-            ) ||
-            !number(
-                raw.minute, binary, dt.minute
-            ) ||
-            !number(
-                hour_24
-                    ? raw.hour
-                    : uint8_t(raw.hour & 0x7F),
-                binary,
-                dt.hour
-            ) ||
-            !number(raw.day, binary, dt.day) ||
-            !number(raw.month, binary, dt.month) ||
-            !number(raw.year, binary, year) ||
-
-            (has_century &&
-                !number(
-                    raw.century,
-                    binary,
-                    century
-                )
-            ) ||
-
-            year > 99 ||
-            century > 99) {
-
-            return false;
-        }
-
-        if (!hour_24) {
-            if (dt.hour < 1 || dt.hour > 12) {
-                return false;
-            }
-
-            dt.hour =
-                (dt.hour % 12) + (pm ? 12 : 0);
-        }
-
-        dt.year =
-            uint16_t(century) * 100 + year;
-
-        if (!clock::valid_datetime(dt)) {
-            return false;
-        }
-
-        out = dt;
-
-        return true;
     }
     const char* read(Reading& out) {
         out = {};
@@ -346,85 +242,6 @@ namespace x86_64::rtc {
         }
 
         return "Timed out waiting for stable RTC data";
-    }
-    bool self_test() {
-        clock::DateTime dt {};
-
-        // BCD, 24-hour, leap day.
-        Raw raw {
-            0x58, 0x59, 0x23,
-            0x29, 0x02, 0x24,
-            0x20, HOUR_24
-        };
-
-        if (!decode(raw, true, dt) ||
-            dt.year != 2024 ||
-            dt.day != 29 ||
-            dt.hour != 23 ||
-            dt.minute != 59 ||
-            dt.second != 58) {
-
-            return false;
-        }
-
-        // BCD 12 AM.
-        raw.status_b = 0;
-
-        raw.hour = 0x12;
-
-        if (!decode(raw, true, dt) ||
-            dt.hour != 0) {
-
-            return false;
-        }
-
-        // BCD 12 PM.
-        raw.hour = 0x92;
-
-        if (!decode(raw, true, dt) ||
-            dt.hour != 12) {
-
-            return false;
-        }
-
-        // BCD 1 PM.
-        raw.hour = 0x81;
-
-        if (!decode(raw, true, dt) ||
-            dt.hour != 13) {
-
-            return false;
-        }
-
-        // Binary, 24-hour, no century register.
-        raw = {
-            58, 59, 23,
-            29, 2, 24,
-            0, uint8_t(BINARY | HOUR_24)
-        };
-
-        if (!decode(raw, false, dt) ||
-            dt.year != 2024 ||
-            dt.hour != 23) {
-
-            return false;
-        }
-
-        // Reject February 29 in a non-leap year.
-        raw.year = 25;
-
-        if (decode(raw, false, dt)) {
-            return false;
-        }
-
-        // Reject invalid BCD.
-        raw = {
-            0x6A, 0, 0,
-            1, 1, 0x24,
-            0x20, HOUR_24
-        };
-
-        return !decode(raw, true, dt);
     }
 
 }

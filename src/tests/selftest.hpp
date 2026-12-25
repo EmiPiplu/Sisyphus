@@ -5,6 +5,11 @@ namespace boot {
 }
 
 namespace selftest {
+    // Early boot validation.
+    bool interrupt_dispatch();
+    bool rtc_decoder();
+    bool wallclock_conversion();
+
     // Run in this order, before the console allocates heap memory.
     void physical(const boot::BootSnapshot& snapshot);
     void paging(const boot::BootSnapshot& snapshot);
@@ -19,4 +24,6 @@ namespace selftest {
 	void sleeping();
 	void spinlocks();
 	void tlb_shootdowns();
+	bool initialise_smp_paging();
+	void smp_paging();
 }

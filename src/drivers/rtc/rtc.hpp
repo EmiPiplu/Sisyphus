@@ -18,6 +18,4 @@ namespace x86_64::rtc {
     // nullptr on success, diagnostic string otherwise.
     const char* read(Reading& out);
 
-    bool self_test();
-
 }

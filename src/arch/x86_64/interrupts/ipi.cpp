@@ -1,3 +1,4 @@
+#include "vectors.hpp"
 #include "ipi.hpp"
 
 #include "apic.hpp"
@@ -25,7 +26,7 @@ namespace x86_64::ipi {
     static bool installed = false;
     static bool verified = false;
     static bool probe_begin(uint8_t vector) {
-        return vector == PROBE_VECTOR &&
+        return vector == vectors::IPI_PROBE &&
             apic::in_service(vector);
     }
 
@@ -75,7 +76,7 @@ namespace x86_64::ipi {
         }
 
         installed = interrupts::install(
-            PROBE_VECTOR,
+            vectors::IPI_PROBE,
             probe_handler,
             {
                 probe_begin,
@@ -122,7 +123,7 @@ namespace x86_64::ipi {
         if (const char* error =
                 apic::send_fixed(
                     cpu->apic_id,
-                    PROBE_VECTOR
+                    vectors::IPI_PROBE
                 )) {
 
             return error;

@@ -65,7 +65,7 @@ void kernel_main(const void* boot_info) {
 			);
 
 			if (config::RUN_SELF_TESTS) {
-				if (!x86_64::paging::initialise_smp_test()) {
+				if (!selftest::initialise_smp_paging()) {
 					kernel::panic(
 						"Failed to install SMP paging test",
 						kernel::PanicCode::PagingInitialisation
@@ -77,7 +77,7 @@ void kernel_main(const void* boot_info) {
 				selftest::tlb_shootdowns();
 			}
 			if (config::RUN_SELF_TESTS) {
-				x86_64::paging::test_smp_mutations();
+				selftest::smp_paging();
 			}
 		}
 

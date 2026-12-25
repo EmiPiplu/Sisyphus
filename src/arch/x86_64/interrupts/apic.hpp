@@ -8,8 +8,6 @@ namespace boot {
 
 namespace x86_64::apic {
 
-	static constexpr uint8_t TIMER_VECTOR = 0x40;
-
 
     enum class Mode : uint8_t {
         Disabled,

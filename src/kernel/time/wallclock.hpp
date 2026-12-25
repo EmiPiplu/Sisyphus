@@ -23,6 +23,4 @@ namespace kernel::time::wallclock {
 
     bool next_second_deadline(uint64_t& out);
 
-    bool self_test();
-
 }

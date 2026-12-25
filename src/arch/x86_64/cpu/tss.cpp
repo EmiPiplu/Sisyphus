@@ -1,89 +1,78 @@
 #include "tss.hpp"
+#include "descriptors.hpp"
 
-#include <stdint.h>
-#include <stddef.h>
-
-#include "gdt.hpp"
 #include <drivers/serial/serial.hpp>
+#include <kernel/panic/panic.hpp>
 
 namespace x86_64::tss {
 
-    static constexpr size_t STACK_SIZE = 16 * 1024;
+    static constexpr size_t STACK_SIZE =
+        16 * 1024;
 
     alignas(4096)
-    static uint8_t double_fault_stack[STACK_SIZE] {};
+    static uint8_t double_fault_stack[
+        STACK_SIZE
+    ] {};
 
     alignas(4096)
-    static uint8_t nmi_stack[STACK_SIZE] {};
+    static uint8_t nmi_stack[
+        STACK_SIZE
+    ] {};
 
     alignas(4096)
-    static uint8_t machine_check_stack[STACK_SIZE] {};
-
-    struct [[gnu::packed]] TaskStateSegment {
-        uint32_t reserved0;
-
-        uint64_t rsp[3];
-
-        uint64_t reserved1;
-
-        uint64_t ist[7];
-
-        uint64_t reserved2;
-        uint16_t reserved3;
-
-        uint16_t iomap_base;
-    };
-
-    alignas(16) static TaskStateSegment state {};
-
-    static uint64_t stack_top(const uint8_t* stack) {
-        return reinterpret_cast<uint64_t>(
-            stack + STACK_SIZE
-        );
-    }
+    static uint8_t machine_check_stack[
+        STACK_SIZE
+    ] {};
 
     void init() {
-        state.ist[0] = stack_top(double_fault_stack);
-        state.ist[1] = stack_top(nmi_stack);
-        state.ist[2] = stack_top(machine_check_stack);
+        const descriptors::IstStacks stacks {{
+            descriptors::stack_range(
+                double_fault_stack
+            ),
 
-        state.iomap_base = sizeof(state);
+            descriptors::stack_range(
+                nmi_stack
+            ),
 
-        gdt::install_tss_descriptor(
-            reinterpret_cast<uint64_t>(&state),
-            sizeof(state) - 1
-        );
+            descriptors::stack_range(
+                machine_check_stack
+            )
+        }};
 
-        asm volatile(
-            "ltr %w0"
-            :
-            : "r"(gdt::TSS_SELECTOR)
-            : "memory"
-        );
+        // BSP still has no user-to-kernel transition stack.
+        if (!descriptors::prepare_tss(
+                descriptors::bsp_tables(),
+                0,
+                0,
+                stacks
+            )) {
+
+            kernel::panic(
+                "Failed to prepare BSP TSS",
+                kernel::PanicCode::TssInitialisation
+            );
+        }
+
+        descriptors::load_task_register();
     }
 
-    
-
-    static_assert(sizeof(TaskStateSegment) == 104);
-
-    static_assert(offsetof(TaskStateSegment, rsp) == 4);
-    static_assert(offsetof(TaskStateSegment, ist) == 36);
-    static_assert(
-        offsetof(TaskStateSegment, iomap_base) == 102
-    );
-
     bool verify() {
-        uint16_t tr;
+        const auto& tables =
+            descriptors::bsp_tables();
 
-        asm volatile(
-            "str %0"
-            : "=r"(tr)
-        );
+        const auto& state =
+            tables.tss;
 
-        const uint8_t access = gdt::tss_access_byte();
+        const uint16_t tr =
+            descriptors::read_task_register();
+
+        const uint8_t access =
+            descriptors::tss_access_byte(tables.gdt);
 
         serial::write("  TSS base:       ");
-        serial::hex(reinterpret_cast<uint64_t>(&state));
+        serial::hex(
+            reinterpret_cast<uint64_t>(&state)
+        );
         serial::write("\n");
 
         serial::write("  TSS size:       ");
@@ -110,34 +99,14 @@ namespace x86_64::tss {
         serial::hex(state.ist[2]);
         serial::write("\n");
 
-        return tr == gdt::TSS_SELECTOR
-            && access == 0x8B;
-    }
-
-    static bool contains(
-        const uint8_t* stack,
-        uint64_t address
-    ) {
-        return address >= reinterpret_cast<uint64_t>(stack)
-            && address < stack_top(stack);
+        return descriptors::task_register_valid(
+            tr,
+            access
+        );
     }
 
     const char* stack_name(uint64_t address) {
-        if (contains(double_fault_stack, address)) {
-            return "Double fault (IST1)";
-        }
-
-        if (contains(nmi_stack, address)) {
-            return "NMI (IST2)";
-        }
-
-        if (contains(machine_check_stack, address)) {
-            return "Machine check (IST3)";
-        }
-
-        return "Non-IST stack";
+        return descriptors::stack_name(address);
     }
-
-
 
 }

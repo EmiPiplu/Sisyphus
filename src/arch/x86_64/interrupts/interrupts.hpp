@@ -33,6 +33,4 @@ namespace x86_64::interrupts {
 		ResumeSelector resume
 	);
 
-    bool self_test();
-
 }

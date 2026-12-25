@@ -1,3 +1,16 @@
+
+.set exception_error_mask, 0
+
+#define SISYPHUS_LIMIT(name, value) .equ name, value ;
+#define SISYPHUS_EXCEPTION(name, value, error) .set exception_error_mask, exception_error_mask | ((error) << (value)) ;
+#define SISYPHUS_VECTOR(name, value)
+
+#include "vectors.def"
+
+#undef SISYPHUS_LIMIT
+#undef SISYPHUS_EXCEPTION
+#undef SISYPHUS_VECTOR
+
 .pushsection .text
     .altmacro
 
@@ -5,10 +18,12 @@
 
     .Lisr\n:
 
-        .if (\n != 8) && (\n != 10) && (\n != 11) && (\n != 12) && (\n != 13) && (\n != 14) && (\n != 17) && (\n != 21) && (\n != 29) && (\n != 30)
-
+        .if \n < EXCEPTION_LIMIT
+            .if ((exception_error_mask >> \n) % 2) == 0
+                pushq $0
+            .endif
+        .else
             pushq $0
-
         .endif
 
         pushq $\n
@@ -18,7 +33,7 @@
 
     .set vec, 0
 
-    .rept 256
+    .rept COUNT
         ISR %vec
         .set vec, vec + 1
     .endr
@@ -101,7 +116,7 @@
 
     .set vec, 0
 
-    .rept 256
+    .rept COUNT
         ISR_PTR %vec
         .set vec, vec + 1
     .endr

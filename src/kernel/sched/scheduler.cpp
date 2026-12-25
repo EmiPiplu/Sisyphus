@@ -1,3 +1,4 @@
+#include <arch/x86_64/interrupts/vectors.hpp>
 #include "scheduler.hpp"
 
 #include <arch/x86_64/exceptions/exception_frame.hpp>
@@ -29,7 +30,6 @@ namespace kernel::scheduler {
 	static uint32_t ticks_left = QUANTUM_TICKS;
 
 	static uint64_t timer_switches = 0;
-    static constexpr uint8_t YIELD_VECTOR = 0xF1;
 
     static constexpr ThreadId MAX_THREADS = 4;
 
@@ -294,7 +294,7 @@ namespace kernel::scheduler {
 		}
 
 		if (!x86_64::interrupts::attach_resume_selector(
-				x86_64::apic::TIMER_VECTOR,
+				x86_64::vectors::LAPIC_TIMER,
 				timer_resume
 			)) {
 
@@ -372,7 +372,7 @@ namespace kernel::scheduler {
         }
 
         if (!x86_64::interrupts::install(
-                YIELD_VECTOR,
+                x86_64::vectors::SCHED_YIELD,
                 yield_interrupt,
                 {},
                 select_next
@@ -417,7 +417,7 @@ namespace kernel::scheduler {
                 )
             ) ExceptionFrame {};
 
-            frame->vector = YIELD_VECTOR;
+            frame->vector = x86_64::vectors::SCHED_YIELD;
 
             frame->rip =
                 reinterpret_cast<uint64_t>(
@@ -452,8 +452,10 @@ namespace kernel::scheduler {
         }
 
         asm volatile(
-            "int $0xF1"
-            ::: "memory", "cc"
+            "int %0"
+            :
+            : "i"(unsigned(x86_64::vectors::SCHED_YIELD))
+            : "memory", "cc"
         );
     }
 

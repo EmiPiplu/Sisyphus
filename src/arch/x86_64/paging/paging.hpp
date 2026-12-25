@@ -73,7 +73,4 @@ namespace x86_64::paging {
 
 	bool mutations_allowed();
 	
-	bool initialise_smp_test();
-
-	void test_smp_mutations();
 }

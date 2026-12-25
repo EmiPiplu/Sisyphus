@@ -1,3 +1,4 @@
+#include <arch/x86_64/interrupts/vectors.hpp>
 #include "tlb.hpp"
 #include <arch/x86_64/interrupts/ipi.hpp>
 #include <arch/x86_64/interrupts/apic.hpp>
@@ -70,7 +71,7 @@ namespace x86_64::tlb {
         }
     }
     static bool begin(uint8_t vector) {
-        return vector == ipi::TLB_VECTOR &&
+        return vector == vectors::IPI_TLB &&
             apic::in_service(vector);
     }
 
@@ -161,7 +162,7 @@ namespace x86_64::tlb {
 
 		if (from_interrupt) {
 			if (!apic::end_of_interrupt() ||
-				apic::in_service(ipi::TLB_VECTOR)) {
+				apic::in_service(vectors::IPI_TLB)) {
 				return;
 			}
 		}
@@ -187,7 +188,7 @@ namespace x86_64::tlb {
         }
 
         installed = interrupts::install(
-            ipi::TLB_VECTOR,
+            vectors::IPI_TLB,
             handler,
             {
                 begin,
@@ -344,7 +345,7 @@ namespace x86_64::tlb {
 		if (const char* error =
 			apic::send_fixed(
 				cpu->apic_id,
-				ipi::TLB_VECTOR
+				vectors::IPI_TLB
 			)) {
 
 			return fail(error);

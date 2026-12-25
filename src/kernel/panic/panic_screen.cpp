@@ -1,3 +1,4 @@
+#include <arch/x86_64/interrupts/vectors.hpp>
 #include "panic_screen.hpp"
 #include <drivers/video/framebuffer.hpp>
 #include <graphics/font.hpp>
@@ -470,7 +471,7 @@ namespace graphics::panic_screen {
                     hex(frame->ss)
                 );
             }
-            if (frame->vector == 14) {
+            if (frame->vector == x86_64::vectors::PAGE_FAULT) {
                 line(
                     t,
                     RED,

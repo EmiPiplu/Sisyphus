@@ -1,3 +1,4 @@
+#include <arch/x86_64/interrupts/vectors.hpp>
 #include "exception_dump.hpp"
 
 #include "exception_frame.hpp"
@@ -126,7 +127,7 @@ namespace x86_64 {
         dump_register("  SS:     ", frame.ss);
         serial::raw::write("\n");
 
-        if (frame.vector == 14) {
+        if (frame.vector == vectors::PAGE_FAULT) {
             dump_page_fault(frame);
         }
 
