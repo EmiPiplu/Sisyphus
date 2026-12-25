@@ -215,7 +215,8 @@ namespace x86_64::smp {
                     context->lock_probe_ok;
                 report.memory_probe_ok =
                     context->memory_probe_ok;
-
+				report.verification =
+					context->verification;
                 if (context->lapic_error) {
                     return context->lapic_error;
                 }
@@ -328,7 +329,7 @@ namespace x86_64::smp {
             }
         );
 
-        finish(nullptr);
+		const char* final_error = finish(nullptr);
 
         if (final == WaitResult::ClockError) {
             return "AP startup clock or polling limit failed";
@@ -344,8 +345,10 @@ namespace x86_64::smp {
             }
 
             if (report.stage == ApStage::Failed) {
-                return "AP verification failed";
-            }
+				return final_error
+					? final_error
+					: "AP verification failed";
+			}
 
             return "AP did not reach parked state before timeout";
         }

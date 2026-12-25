@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <arch/x86_64/interrupts/apic.hpp>
 
 namespace boot {
     struct InterruptTopology;
@@ -78,6 +79,37 @@ namespace x86_64::smp {
 
 	const TrampolinePage* trampoline_page();
 
+	enum VerificationFailure : uint32_t {
+		VERIFY_APIC_ID   = 1u << 0,
+		VERIFY_CR3       = 1u << 1,
+		VERIFY_GDTR      = 1u << 2,
+		VERIFY_IDTR      = 1u << 3,
+		VERIFY_SEGMENTS  = 1u << 4,
+		VERIFY_TR        = 1u << 5,
+		VERIFY_TSS_BUSY  = 1u << 6,
+		VERIFY_GS        = 1u << 7,
+		VERIFY_LOCK      = 1u << 8,
+		VERIFY_STACK     = 1u << 9
+	};
+
+	struct VerificationReport {
+		uint32_t failures = 0;
+
+		uint16_t cs = 0;
+		uint16_t ds = 0;
+		uint16_t es = 0;
+		uint16_t ss = 0;
+		uint16_t tr = 0;
+
+		uint8_t tss_access = 0;
+
+		uint64_t cr3 = 0;
+		uint64_t rsp = 0;
+
+		apic::LvtFailure lvt {};
+
+	};
+
 	struct StartupReport {
 		ApStage stage = ApStage::NotPrepared;
 
@@ -87,6 +119,7 @@ namespace x86_64::smp {
 		bool gs_verified = false;
 		bool lock_probe_ok = false;
 		bool memory_probe_ok = false;
+		VerificationReport verification {};
 	};
 
 	const char* start_ap(

@@ -84,7 +84,8 @@ namespace x86_64::apic {
 		uint8_t vector,
 		Configuration& out,
 		bool preserve_nmi = false,
-		bool preserve_smi = false
+		bool preserve_smi = false,
+		LvtFailure* failure = nullptr
 	) {
 		const uint32_t old = read(reg);
 
@@ -100,8 +101,11 @@ namespace x86_64::apic {
 		}
 
 		// Mask the original route before replacing it.
-		if (reg != REG_LVT_ERROR && !(old & LVT_MASK)) {
-			uint32_t writable = 0xFF | LVT_MASK;
+		if (reg != REG_LVT_ERROR &&
+			!(old & LVT_MASK)) {
+
+			uint32_t writable =
+				0xFF | LVT_MASK;
 
 			if (reg == REG_LVT_TIMER) {
 				writable |= 3u << 17;
@@ -112,7 +116,8 @@ namespace x86_64::apic {
 			if (reg == REG_LVT_LINT0 ||
 				reg == REG_LVT_LINT1) {
 
-				writable |= (1u << 13) | (1u << 15);
+				writable |=
+					(1u << 13) | (1u << 15);
 			}
 
 			write(
@@ -126,7 +131,8 @@ namespace x86_64::apic {
 
 		write(reg, value);
 
-		uint32_t verify = LVT_MASK | 0xFF;
+		uint32_t verify =
+			LVT_MASK | 0xFF;
 
 		if (reg == REG_LVT_TIMER) {
 			verify |= 3u << 17;
@@ -134,7 +140,20 @@ namespace x86_64::apic {
 			verify |= DELIVERY_MASK;
 		}
 
-		if ((read(reg) & verify) != value) {
+		const uint32_t actual = read(reg);
+
+		if ((actual & verify) != value) {
+			if (failure) {
+				*failure = {
+					reg,
+					old,
+					value,
+					actual,
+					verify,
+					read(REG_SVR)
+				};
+			}
+
 			return false;
 		}
 
@@ -297,7 +316,13 @@ namespace x86_64::apic {
 		return nullptr;
 	}
 
-	const char* configure_ap(uint32_t expected_id) {
+	const char* configure_ap(
+		uint32_t expected_id,
+		LvtFailure* failure
+	) {
+		if (failure) {
+			*failure = {};
+		}
 		const auto& access = access_state();
 
 		if (!interrupts_disabled() ||
@@ -377,94 +402,130 @@ namespace x86_64::apic {
 
 		Configuration scratch {};
 
-		if (!mask_lvt(
+		auto mask_ap_lvt = [&](
+			uint32_t reg,
+			uint8_t vector,
+			bool preserve_smi = false
+		) {
+			return mask_lvt(
+				reg,
+				vector,
+				scratch,
+				false,
+				preserve_smi,
+				failure
+			);
+		};
+
+		// Block ordinary fixed interrupt delivery
+		// during LAPIC configuration.
+		write(REG_TPR, 0xF0);
+
+		if ((read(REG_TPR) & 0xF0) != 0xF0) {
+			return "AP TPR initialisation failed";
+		}
+
+		// Mask the error and timer entries.
+		if (!mask_ap_lvt(
 				REG_LVT_ERROR,
-				vectors::LAPIC_ERROR,
-				scratch
-			) ||
-			!mask_lvt(
+				vectors::LAPIC_ERROR
+			)) {
+			return "AP error LVT masking failed";
+		}
+
+		if (!mask_ap_lvt(
 				REG_LVT_TIMER,
-				vectors::LAPIC_TIMER,
-				scratch
-			) ||
-			!mask_lvt(
-				REG_LVT_LINT0,
-				vectors::LAPIC_DORMANT,
-				scratch,
-				false,
-				true
-			) ||
-			!mask_lvt(
-				REG_LVT_LINT1,
-				vectors::LAPIC_DORMANT,
-				scratch,
-				false,
-				true
+				vectors::LAPIC_TIMER
 			)) {
-
-			return "AP LVT masking failed";
-		}
-
-		if (count >= 5 &&
-			!mask_lvt(
-				REG_LVT_PERF,
-				vectors::LAPIC_DORMANT,
-				scratch,
-				false,
-				true
-			)) {
-
-			return "AP performance LVT masking failed";
-		}
-
-		if (count >= 6 &&
-			!mask_lvt(
-				REG_LVT_THERMAL,
-				vectors::LAPIC_DORMANT,
-				scratch,
-				false,
-				true
-			)) {
-
-			return "AP thermal LVT masking failed";
-		}
-
-		if (count >= 7 &&
-			!mask_lvt(
-				REG_LVT_CMCI,
-				vectors::LAPIC_DORMANT,
-				scratch
-			)) {
-
-			return "AP CMCI masking failed";
+			return "AP timer LVT masking failed";
 		}
 
 		// Stop the local timer.
 		write(REG_TIMER_INITIAL, 0);
 
-		// Accept all interrupt priority classes.
-		write(REG_TPR, 0);
-
-		// Verify that no unexpected interrupts
-		// are pending or already being serviced.
-		for (unsigned i = 0; i < 8; ++i) {
-			if (read(REG_ISR + i * 16) ||
-				read(REG_IRR + i * 16)) {
-
-				return "Unexpected pending AP interrupts";
-			}
+		if (read(REG_TIMER_INITIAL) != 0) {
+			return "AP timer stop failed";
 		}
 
-		// Software-enable the local APIC.
+		// Software-enable the LAPIC before configuring
+		// its local interrupt inputs.
+		//
+		// Some processors do not permit the LINT mask
+		// bits to be set while software-disabled.
+		//
+		// IF remains clear and TPR remains elevated.
 		write(
 			REG_SVR,
 			vectors::LAPIC_SPURIOUS | (1u << 8)
 		);
 
 		if ((read(REG_SVR) & 0x11FF) !=
+			(vectors::LAPIC_SPURIOUS | (1u << 8))) {
+			return "AP LAPIC software enable failed";
+		}
+
+		// Configure local interrupt inputs.
+		if (!mask_ap_lvt(
+				REG_LVT_LINT0,
+				vectors::LAPIC_DORMANT,
+				true
+			)) {
+			return "AP LINT0 masking failed";
+		}
+
+		if (!mask_ap_lvt(
+				REG_LVT_LINT1,
+				vectors::LAPIC_DORMANT,
+				true
+			)) {
+			return "AP LINT1 masking failed";
+		}
+
+		// Configure optional LVT entries.
+		if (count >= 5 &&
+			!mask_ap_lvt(
+				REG_LVT_PERF,
+				vectors::LAPIC_DORMANT,
+				true
+			)) {
+			return "AP performance LVT masking failed";
+		}
+
+		if (count >= 6 &&
+			!mask_ap_lvt(
+				REG_LVT_THERMAL,
+				vectors::LAPIC_DORMANT,
+				true
+			)) {
+			return "AP thermal LVT masking failed";
+		}
+
+		if (count >= 7 &&
+			!mask_ap_lvt(
+				REG_LVT_CMCI,
+				vectors::LAPIC_DORMANT
+			)) {
+			return "AP CMCI masking failed";
+		}
+
+		// Verify that no unexpected interrupts have
+		// accumulated during configuration.
+		for (unsigned i = 0; i < 8; ++i) {
+			if (read(REG_ISR + i * 16) ||
+				read(REG_IRR + i * 16)) {
+				return "Unexpected pending AP interrupts";
+			}
+		}
+
+		// Restore normal interrupt priority handling.
+		// CPU interrupts remain disabled through IF.
+		write(REG_TPR, 0);
+
+		// Verify final LAPIC state.
+		if ((read(REG_SVR) & 0x11FF) !=
 				(vectors::LAPIC_SPURIOUS | (1u << 8)) ||
 			(read(REG_TPR) & 0xFF) != 0 ||
-			read(REG_TIMER_INITIAL)) {
+			read(REG_TIMER_INITIAL) != 0) {
 
 			return "AP LAPIC readback failed";
 		}

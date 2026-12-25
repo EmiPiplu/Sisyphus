@@ -36,7 +36,9 @@ namespace x86_64::smp::detail {
 
         bool lock_probe_ok;
         bool memory_probe_ok;
-        const char* lapic_error;
+		const char* lapic_error;
+
+		VerificationReport verification;
 
         descriptors::CpuTables tables;
 

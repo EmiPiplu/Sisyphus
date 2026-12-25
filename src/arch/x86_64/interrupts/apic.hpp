@@ -94,8 +94,20 @@ namespace x86_64::apic {
 		uint8_t vector
 	);
 
+	struct LvtFailure {
+		uint32_t reg = 0;
+		uint32_t before = 0;
+		uint32_t requested = 0;
+		uint32_t readback = 0;
+		uint32_t verify_mask = 0;
+		uint32_t svr = 0;
+	};
+
 	// Execute on the AP itself with interrupts disabled.
-	const char* configure_ap(uint32_t expected_id);
+	const char* configure_ap(
+		uint32_t expected_id,
+		LvtFailure* failure = nullptr
+	);
 
 	// Check the executing processor's ISR.
 	bool in_service(uint8_t vector);

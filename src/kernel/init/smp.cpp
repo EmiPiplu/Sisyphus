@@ -145,6 +145,84 @@ void smp_startup() {
             }
         }
 
+		if (report.stage == smp::ApStage::Failed) {
+			const auto& v = report.verification;
+
+			KLog(
+				LogLevel::Warn,
+				"AP verification mask: 0x%08x",
+				v.failures
+			);
+
+			KLog(
+				LogLevel::Debug,
+				"  CS=%04x DS=%04x ES=%04x SS=%04x",
+				unsigned(v.cs),
+				unsigned(v.ds),
+				unsigned(v.es),
+				unsigned(v.ss)
+			);
+
+			KLog(
+				LogLevel::Debug,
+				"  TR=%04x TSS access=%02x",
+				unsigned(v.tr),
+				unsigned(v.tss_access)
+			);
+
+			KLog(
+				LogLevel::Debug,
+				"  CR3=%016llx RSP=%016llx",
+				static_cast<unsigned long long>(v.cr3),
+				static_cast<unsigned long long>(v.rsp)
+			);
+
+			if (v.lvt.reg) {
+				const auto& lvt = v.lvt;
+
+				KLog(
+					LogLevel::Warn,
+					"  LVT offset: 0x%03x",
+					lvt.reg
+				);
+
+				KLog(
+					LogLevel::Debug,
+					"  Before:    %08x",
+					lvt.before
+				);
+
+				KLog(
+					LogLevel::Debug,
+					"  Requested: %08x",
+					lvt.requested
+				);
+
+				KLog(
+					LogLevel::Debug,
+					"  Readback:  %08x",
+					lvt.readback
+				);
+
+				KLog(
+					LogLevel::Debug,
+					"  Verify:    %08x",
+					lvt.verify_mask
+				);
+
+				KLog(
+					LogLevel::Debug,
+					"  SVR:       %08x",
+					lvt.svr
+				);
+			}
+
+			
+
+		}
+
+		
+
         if (error) {
             KLog(
                 LogLevel::Warn,

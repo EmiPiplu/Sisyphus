@@ -188,30 +188,75 @@ namespace x86_64::smp {
                 context->lock_probe_ok = probe_startup_lock();
             }
 
-            const uint64_t rsp = read_rsp();
+            auto& verification = context->verification;
 
-            const bool valid =
-                context->observed_id == context->expected_id
-                && read_cr3() == kernel_cr3
-                && descriptors::same_pointer(actual_gdt, gdtr)
-                && descriptors::same_pointer(actual_idt, idtr)
-                && descriptors::kernel_segments(segments)
-                && descriptors::task_register_valid(tr, access)
+			verification = {};
 
-                && context->gs_verified
-                && context->lock_probe_ok
-                && rsp >= reinterpret_cast<uint64_t>(
-                    context->stack
-                )
-                && rsp < stack_top(*context);
+			verification.cs = segments.cs;
+			verification.ds = segments.ds;
+			verification.es = segments.es;
+			verification.ss = segments.ss;
 
-            bool irq_ready = valid;
+			verification.tr = tr;
+			verification.tss_access = access;
+
+			verification.cr3 = read_cr3();
+			verification.rsp = read_rsp();
+
+			if (context->observed_id != context->expected_id) {
+				verification.failures |= VERIFY_APIC_ID;
+			}
+
+			if (verification.cr3 != kernel_cr3) {
+				verification.failures |= VERIFY_CR3;
+			}
+
+			if (!descriptors::same_pointer(actual_gdt, gdtr)) {
+				verification.failures |= VERIFY_GDTR;
+			}
+
+			if (!descriptors::same_pointer(actual_idt, idtr)) {
+				verification.failures |= VERIFY_IDTR;
+			}
+
+			if (!descriptors::kernel_segments(segments)) {
+				verification.failures |= VERIFY_SEGMENTS;
+			}
+
+			if (tr != gdt::TSS_SELECTOR) {
+				verification.failures |= VERIFY_TR;
+			}
+
+			if (access != 0x8B) {
+				verification.failures |= VERIFY_TSS_BUSY;
+			}
+
+			if (!context->gs_verified) {
+				verification.failures |= VERIFY_GS;
+			}
+
+			if (!context->lock_probe_ok) {
+				verification.failures |= VERIFY_LOCK;
+			}
+
+			if (verification.rsp <
+					reinterpret_cast<uint64_t>(context->stack) ||
+				verification.rsp >= stack_top(*context)) {
+
+				verification.failures |= VERIFY_STACK;
+			}
+
+			const bool valid =
+				verification.failures == 0;
+
+			bool irq_ready = valid;
 
             if (valid) {
                 if (const char* error =
                         apic::configure_ap(
-                            context->expected_id
-                        )) {
+							context->expected_id,
+							&context->verification.lvt
+						)) {
 
                     // No normal shared output before registration.
                     context->lapic_error = error;
@@ -220,11 +265,16 @@ namespace x86_64::smp {
             }
 
             if (irq_ready) {
-                irq_ready = panic_smp::register_cpu(
-                    context->index,
-                    context->expected_id
-                );
-            }
+				irq_ready = panic_smp::register_cpu(
+					context->index,
+					context->expected_id
+				);
+
+				if (!irq_ready) {
+					context->lapic_error =
+						"AP panic registration failed";
+				}
+			}
 
             if constexpr (config::RUN_SELF_TESTS) {
                 context->memory_probe_ok =
