@@ -34,6 +34,8 @@ namespace kernel::sync {
 					return;
 				}
 
+				//Why does the lock know about paging?
+				//Because without it the 8th core will always fail its bringup tests
 				x86_64::tlb::poll_pending();
 
 				while (__atomic_load_n(

@@ -3,7 +3,6 @@
 #include "font.hpp"
 
 #include <memory/heap.hpp>
-#include <lib/memory.hpp>
 
 #include <stddef.h>
 
@@ -236,45 +235,60 @@ namespace graphics::console::raw {
         wrap_pending = false;
     }
 
+    static bool same_color(Color a, Color b) {
+        return a.red == b.red &&
+               a.green == b.green &&
+               a.blue == b.blue;
+    }
+
+    static bool same_cell(
+        const Cell& a,
+        const Cell& b
+    ) {
+        return a.character == b.character &&
+               same_color(a.foreground, b.foreground) &&
+               same_color(a.background, b.background);
+    }
+
     static void scroll() {
-        const size_t moved =
-            size_t(row_count - 1) * column_count;
+        // Copy from top to bottom so each source row
+        // remains intact until it has been consumed.
+        for (uint32_t y = 0; y + 1 < row_count; ++y) {
+            for (uint32_t x = 0; x < column_count; ++x) {
+                Cell& destination = cell_at(x, y);
+                const Cell& source = cell_at(x, y + 1);
 
-        memmove(
-            cells,
-            cells + column_count,
-            moved * sizeof(Cell)
-        );
+                // Leave identical framebuffer contents
+                // completely untouched.
+                if (same_cell(destination, source)) {
+                    continue;
+                }
 
-        for (uint32_t x = 0;
-            x < column_count;
-            ++x) {
-            cell_at(x, row_count - 1) = blank();
-        }
+                destination = source;
 
-        for (uint32_t y = 0;
-            y < row_count - 1;
-            ++y) {
-            for (uint32_t x = 0;
-                x < column_count;
-                ++x) {
                 render_cell(x, y);
             }
         }
 
+        // Reset the final row of the text buffer.
+        const Cell empty = blank();
+
+        for (uint32_t x = 0; x < column_count; ++x) {
+            cell_at(x, row_count - 1) = empty;
+        }
+
+        // Clear the final text row and any unused pixels
+        // beneath it. Do not touch the status bar.
         const uint32_t bottom_y =
-			top_pixels +
-			(row_count - 1) * cell_height;
+            top_pixels + (row_count - 1) * cell_height;
 
-		graphics::fill_rect(
-			0,
-			bottom_y,
-
-			graphics::width(),
-			graphics::height() - bottom_y,
-
-			background
-		);
+        graphics::fill_rect(
+            0,
+            bottom_y,
+            graphics::width(),
+            graphics::height() - bottom_y,
+            background
+        );
     }
 
     static void newline() {
