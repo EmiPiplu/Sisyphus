@@ -5,9 +5,14 @@ namespace config {
     inline constexpr bool RUN_SELF_TESTS = true;
     inline constexpr bool RUN_GRAPHICS_DEMO = false;
     inline constexpr bool RUN_LOG_DEMO = false;
-    inline constexpr bool RUN_SMP_OUTPUT_TEST = true;
+    inline constexpr bool RUN_SMP_OUTPUT_TEST = false;
+	inline constexpr bool VERBOSE_SMP_STARTUP = false;
 
-    enum class PanicDemo {
+	inline constexpr unsigned AP_STARTUP_BATCH_SIZE = 8;
+	inline constexpr unsigned AP_TIMER_BATCH_SIZE = 4;
+    inline constexpr unsigned LAPIC_TIMER_HZ = 100;
+	inline constexpr unsigned FRAMEBUFFER_HAMMER_BASE_MS = 250;	
+	enum class PanicDemo {
         Disabled,
         Manual,
         InvalidOpcode,
@@ -17,8 +22,6 @@ namespace config {
     inline constexpr PanicDemo PANIC_DEMO =
         PanicDemo::Disabled;
 
-	inline constexpr unsigned LAPIC_TIMER_HZ = 100;
-
 	enum class FramebufferHammerMode {
 		Disabled,
 		Parallel,
@@ -26,9 +29,8 @@ namespace config {
 	};
 
 	inline constexpr FramebufferHammerMode FRAMEBUFFER_HAMMER =
-		FramebufferHammerMode::Parallel;
+		FramebufferHammerMode::Disabled;
 
-	inline constexpr unsigned FRAMEBUFFER_HAMMER_BASE_MS =
-		250;
+
 
 }

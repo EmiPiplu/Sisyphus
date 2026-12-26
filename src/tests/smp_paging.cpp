@@ -1,6 +1,6 @@
 #include <arch/x86_64/interrupts/vectors.hpp>
 #include "selftest.hpp"
-
+#include <config.hpp>
 #include <arch/x86_64/paging/paging.hpp>
 #include <arch/x86_64/paging/paging_test_access.hpp>
 #include <arch/x86_64/paging/tlb.hpp>
@@ -333,14 +333,17 @@ namespace selftest {
 			"SMP paging test memory leak"
 		);
 
-		kernel::KLog(
-			kernel::LogLevel::Ok,
-			"CPU %u: %s AP shootdown PASSED",
-			index,
-			keep_mapping
-				? "Single-page"
-				: "Page-table reclamation"
-		);
+		if constexpr (config::VERBOSE_SMP_STARTUP) {
+			kernel::KLog(
+				kernel::LogLevel::Ok,
+				"CPU %u: %s AP shootdown PASSED",
+				index,
+
+				keep_mapping
+					? "Single-page"
+					: "Page-table reclamation"
+			);
+		}
 	}
 
 	void smp_paging() {

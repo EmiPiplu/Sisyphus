@@ -105,16 +105,22 @@ namespace x86_64::apic {
 		bool reached = false;
 
 		// Wait for the reference clock.
-		for (uint32_t i = 0; i < 2'000'000; ++i) {
-			const uint64_t delta = hpet::elapsed(
-				begin_before,
-				hpet::counter()
-			);
+		for (uint64_t i = 0;
+			i < 64'000'000ull;
+			++i) {
 
-			if (delta >= target + begin_span / 2) {
-				reached = true;
+			if ((i & 63u) == 0) {
+				const uint64_t delta =
+					hpet::elapsed(
+						begin_before,
+						hpet::counter()
+					);
 
-				break;
+				if (delta >= target + begin_span / 2) {
+					reached = true;
+
+					break;
+				}
 			}
 
 			asm volatile("pause" ::: "memory");

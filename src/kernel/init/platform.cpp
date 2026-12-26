@@ -413,21 +413,30 @@ void platform(const boot::BootSnapshot& snapshot) {
         const uint32_t total =
             x86_64::smp::count();
 
-        for (uint32_t i = 0; i < total; ++i) {
-            const auto* cpu =
-                x86_64::smp::processor_at(i);
+        if constexpr (config::VERBOSE_SMP_STARTUP) {
+			for (uint32_t i = 0;
+				i < total;
+				++i) {
 
-            KLog(
-                LogLevel::Info,
-                "CPU %u: APIC ID=%u, ACPI UID=%u [%s, %s]",
-                i,
-                cpu->apic_id,
-                cpu->acpi_uid,
-                i == 0 ? "BSP" : "AP",
-                cpu->state == x86_64::smp::State::Online
-                    ? "online" : "offline"
-            );
-        }
+				const auto* cpu =
+					x86_64::smp::processor_at(i);
+
+				KLog(
+					LogLevel::Info,
+					"CPU %u: APIC ID=%u, ACPI UID=%u [%s, %s]",
+
+					i,
+					cpu->apic_id,
+					cpu->acpi_uid,
+
+					i == 0 ? "BSP" : "AP",
+
+					cpu->state == x86_64::smp::State::Online
+						? "online"
+						: "offline"
+				);
+			}
+		}
 
         KLog(
             LogLevel::Ok,

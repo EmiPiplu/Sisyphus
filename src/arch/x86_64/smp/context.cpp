@@ -148,8 +148,6 @@ namespace x86_64::smp {
             ApContext* context,
             uint64_t kernel_cr3
         ) {
-            publish(*context, ApStage::Entered);
-
             const auto gdtr = descriptors::pointer(
                 context->tables.gdt
             );
@@ -161,9 +159,16 @@ namespace x86_64::smp {
             descriptors::load_task_register();
             descriptors::load_idt(idtr);
 
-            // Our code, stack and descriptor tables now live
-            // entirely in the higher half.
             write_cr3(kernel_cr3);
+
+			context->observed_id = apic::initial_id();
+
+			// The permanent stack, descriptor tables and
+			// kernel page tables are now active.
+			//
+			// We no longer depend on the trampoline.
+
+			publish(*context, ApStage::Entered);
 
             // Verify the newly established environment.
             const auto actual_gdt = descriptors::read_gdt();
@@ -177,8 +182,7 @@ namespace x86_64::smp {
                 context->tables.gdt
             );
 
-            context->observed_id = apic::initial_id();
-            context->gs_verified =
+			context->gs_verified =
                 context->observed_id == context->expected_id
                 && percpu::activate(context->index)
                 && percpu::current()->apic_id

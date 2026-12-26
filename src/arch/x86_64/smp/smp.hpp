@@ -62,7 +62,7 @@ namespace x86_64::smp {
 	enum class ApStage : uint32_t {
 		NotPrepared,
 		Prepared,
-		Entered,
+		Entered, // Permanent environment active.
 		Parked,
 		Failed
 	};
@@ -120,11 +120,12 @@ namespace x86_64::smp {
 		bool lock_probe_ok = false;
 		bool memory_probe_ok = false;
 		VerificationReport verification {};
+		const char* error = nullptr;
 	};
 
-	const char* start_ap(
-		uint32_t index,
-		StartupReport& report
+	const char* start_all(
+		StartupReport* reports,
+		uint32_t capacity
 	);
 
 	const char* stage_name(ApStage stage);

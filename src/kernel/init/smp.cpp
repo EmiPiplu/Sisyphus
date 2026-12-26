@@ -70,15 +70,19 @@ void smp_paging() {
 void smp_startup() {
     namespace smp = x86_64::smp;
 
-    const uint32_t total = smp::count();
+    const uint32_t total =
+        smp::count();
 
     if (total < 2) {
         return;
     }
 
-    const auto* page = smp::trampoline_page();
+    const auto* page =
+        smp::trampoline_page();
 
-    if (!page || !page->parameters_ready) {
+    if (!page ||
+        !page->parameters_ready) {
+
         KLog(
             LogLevel::Warn,
             "SMP startup skipped: trampoline not ready"
@@ -87,179 +91,176 @@ void smp_startup() {
         return;
     }
 
-    uint32_t online = 1;
+    static constinit smp::StartupReport
+        reports[smp::MAX_PROCESSORS] {};
 
-    for (uint32_t i = 1; i < total; ++i) {
-        const auto* cpu = smp::processor_at(i);
+    KLog(
+        LogLevel::Info,
+        "Starting %u APs (pipelined, batch size %u)",
+        total - 1,
+        config::AP_STARTUP_BATCH_SIZE
+    );
 
-        KLog(
-            LogLevel::Info,
-            "Starting CPU %u (APIC ID=%u)",
-            i,
-            cpu->apic_id
+    const char* error =
+        smp::start_all(
+            reports,
+            smp::MAX_PROCESSORS
         );
 
-        smp::StartupReport report {};
+    uint32_t online = 1;
 
-        const char* error = smp::start_ap(
+    for (uint32_t i = 1;
+         i < total;
+         ++i) {
+
+        const auto* cpu =
+            smp::processor_at(i);
+
+        const auto& report =
+            reports[i];
+
+        if (cpu->state == smp::State::Online) {
+            ++online;
+        }
+
+        if (!report.error &&
+            (!config::VERBOSE_SMP_STARTUP ||
+             !report.sipis)) {
+
+            continue;
+        }
+
+        KLog(
+            report.error
+                ? LogLevel::Warn
+                : LogLevel::Ok,
+
+            "CPU %u (APIC ID=%u): %s",
+
             i,
-            report
+            cpu->apic_id,
+
+            report.error
+                ? report.error
+                : "online"
         );
 
         KLog(
             LogLevel::Debug,
-            "  SIPIs=%u, marker=0x%08x (%s), stage=%s",
+            "  SIPIs=%u, marker=%08x (%s), stage=%s",
+
             report.sipis,
             report.marker,
+
             smp::marker_name(report.marker),
+
             smp::stage_name(report.stage)
         );
 
-        if (report.observed_id != UINT32_MAX) {
+        KLog(
+            LogLevel::Debug,
+
+            "  Observed APIC ID=%u; "
+            "GS=%s; lock=%s; allocator=%s",
+
+            report.observed_id,
+
+            report.gs_verified
+                ? "OK"
+                : "unverified",
+
+            report.lock_probe_ok
+                ? "OK"
+                : "unverified",
+
+            report.memory_probe_ok
+                ? "OK"
+                : "unverified"
+        );
+
+        if (report.stage == smp::ApStage::Failed) {
+            const auto& v =
+                report.verification;
+
+            KLog(
+                LogLevel::Warn,
+                "  AP verification mask: %08x",
+                v.failures
+            );
+
             KLog(
                 LogLevel::Debug,
-                "  Observed APIC ID=%u",
-                report.observed_id
-            );
-        }
+                "  CS=%04x DS=%04x ES=%04x SS=%04x",
 
-        if (report.stage == smp::ApStage::Parked ||
-            report.stage == smp::ApStage::Failed) {
+                unsigned(v.cs),
+                unsigned(v.ds),
+                unsigned(v.es),
+                unsigned(v.ss)
+            );
 
             KLog(
                 LogLevel::Debug,
-                "  Per-CPU GS: %s",
-                report.gs_verified
-                    ? "verified"
-                    : "FAILED"
+                "  TR=%04x TSS access=%02x",
+
+                unsigned(v.tr),
+                unsigned(v.tss_access)
             );
 
-            if constexpr (config::RUN_SELF_TESTS) {
+            KLog(
+                LogLevel::Debug,
+                "  CR3=%016llx RSP=%016llx",
+
+                static_cast<unsigned long long>(
+                    v.cr3
+                ),
+
+                static_cast<unsigned long long>(
+                    v.rsp
+                )
+            );
+
+            if (v.lvt.reg) {
+                KLog(
+                    LogLevel::Warn,
+                    "  LVT offset: %03x",
+                    v.lvt.reg
+                );
+
                 KLog(
                     LogLevel::Debug,
-                    "  Cross-CPU try-lock: %s",
-                    report.lock_probe_ok
-                        ? "PASSED"
-                        : "FAILED"
+                    "  Before=%08x Requested=%08x Readback=%08x",
+
+                    v.lvt.before,
+                    v.lvt.requested,
+                    v.lvt.readback
+                );
+
+                KLog(
+                    LogLevel::Debug,
+                    "  Verify=%08x SVR=%08x",
+
+                    v.lvt.verify_mask,
+                    v.lvt.svr
                 );
             }
         }
+    }
 
-		if (report.stage == smp::ApStage::Failed) {
-			const auto& v = report.verification;
-
-			KLog(
-				LogLevel::Warn,
-				"AP verification mask: 0x%08x",
-				v.failures
-			);
-
-			KLog(
-				LogLevel::Debug,
-				"  CS=%04x DS=%04x ES=%04x SS=%04x",
-				unsigned(v.cs),
-				unsigned(v.ds),
-				unsigned(v.es),
-				unsigned(v.ss)
-			);
-
-			KLog(
-				LogLevel::Debug,
-				"  TR=%04x TSS access=%02x",
-				unsigned(v.tr),
-				unsigned(v.tss_access)
-			);
-
-			KLog(
-				LogLevel::Debug,
-				"  CR3=%016llx RSP=%016llx",
-				static_cast<unsigned long long>(v.cr3),
-				static_cast<unsigned long long>(v.rsp)
-			);
-
-			if (v.lvt.reg) {
-				const auto& lvt = v.lvt;
-
-				KLog(
-					LogLevel::Warn,
-					"  LVT offset: 0x%03x",
-					lvt.reg
-				);
-
-				KLog(
-					LogLevel::Debug,
-					"  Before:    %08x",
-					lvt.before
-				);
-
-				KLog(
-					LogLevel::Debug,
-					"  Requested: %08x",
-					lvt.requested
-				);
-
-				KLog(
-					LogLevel::Debug,
-					"  Readback:  %08x",
-					lvt.readback
-				);
-
-				KLog(
-					LogLevel::Debug,
-					"  Verify:    %08x",
-					lvt.verify_mask
-				);
-
-				KLog(
-					LogLevel::Debug,
-					"  SVR:       %08x",
-					lvt.svr
-				);
-			}
-
-			
-
-		}
-
-		
-
-        if (error) {
-            KLog(
-                LogLevel::Warn,
-                "CPU %u startup failed: %s",
-                i,
-                error
-            );
-
-            KLog(
-                LogLevel::Warn,
-                "Stopping AP startup; trampoline retained"
-            );
-
-            break;
-        }
-
-        if constexpr (config::RUN_SELF_TESTS) {
-            KLog(
-                LogLevel::Ok,
-                "  Cross-CPU allocator probe PASSED"
-            );
-        }
-
-        ++online;
-
+    if (error) {
         KLog(
-            LogLevel::Ok,
-            "CPU %u online (parked)",
-            i
+            LogLevel::Warn,
+            "SMP startup stopped: %s",
+            error
         );
     }
 
     KLog(
-        online == total
+        !error && online == total
             ? LogLevel::Ok
             : LogLevel::Warn,
+
         "SMP bringup complete: %u/%u CPUs online",
+
         online,
         total
     );

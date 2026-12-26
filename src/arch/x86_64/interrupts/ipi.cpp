@@ -1,6 +1,6 @@
 #include "vectors.hpp"
 #include "ipi.hpp"
-
+#include <config.hpp>
 #include "apic.hpp"
 #include "interrupts.hpp"
 #include <arch/x86_64/cpu/percpu.hpp>
@@ -416,6 +416,19 @@ namespace x86_64::ipi {
         }
 
         for (uint32_t i = 1; i < total; ++i) {
+			const auto* cpu = smp::processor_at(i);
+
+			if (!cpu ||
+				cpu->state != smp::State::Online) {
+
+				kernel::KLog(
+					kernel::LogLevel::Warn,
+					"CPU %u not admitted to SMP runtime",
+					i
+				);
+
+				return false;
+			}
             for (unsigned round = 0;
                  round < 2;
                  ++round) {
@@ -433,12 +446,14 @@ namespace x86_64::ipi {
                 }
             }
 
-            kernel::KLog(
-                kernel::LogLevel::Ok,
-                "CPU %u IPI probe PASSED "
-                "(2 acknowledgements, clock verified)",
-                i
-            );
+            if constexpr (config::VERBOSE_SMP_STARTUP) {
+				kernel::KLog(
+					kernel::LogLevel::Ok,
+					"CPU %u IPI probe PASSED "
+					"(2 acknowledgements, clock verified)",
+					i
+				);
+			}
         }
 
         __atomic_store_n(
