@@ -22,8 +22,12 @@ namespace selftest {
 	void scheduler();
 	void preemption();
 	void sleeping();
+	void smp_scheduler();
 	void spinlocks();
 	void tlb_shootdowns();
 	bool initialise_smp_paging();
 	void smp_paging();
+	void smp_runtime();
+	void thread_pool();
+	void framebuffer_hammer();
 }

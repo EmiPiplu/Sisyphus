@@ -4,6 +4,8 @@
 #include <drivers/timers/hpet.hpp>
 #include <kernel/time/clocksource.hpp>
 #include <kernel/panic/panic.hpp>
+#include <arch/x86_64/cpu/percpu.hpp>
+#include <arch/x86_64/smp/smp.hpp>
 
 namespace x86_64::apic {
 
@@ -23,7 +25,35 @@ namespace x86_64::apic {
 	static constexpr uint64_t MAX_BRACKET_FS =
 		100'000'000'000ull;
 
-	static uint64_t calibrated_hz = 0;
+	struct alignas(64) TimerState {
+		uint64_t calibrated_hz = 0;
+		uint64_t interrupts = 0;
+		bool delivery_verified = false;
+	};
+
+	static_assert(sizeof(TimerState) == 64);
+
+	static constinit TimerState timers[smp::MAX_PROCESSORS] {};
+
+	static bool timer_binding_installed = false;
+
+	static TimerState& local_timer() {
+		const uint32_t index =
+			percpu::current()->index;
+
+		if (index >= smp::MAX_PROCESSORS) {
+			kernel::panic(
+				"Invalid CPU index for LAPIC timer"
+			);
+		}
+
+		return timers[index];
+	}
+
+	bool timer_always_running() {
+		return cpuid(0).eax >= 6 &&
+			(cpuid(6).eax & (1u << 2)) != 0;
+	}
 
 	static bool measure_timer(uint64_t& frequency) {
 		const auto& reference = hpet::information();
@@ -150,7 +180,7 @@ namespace x86_64::apic {
 	}
 
 	uint64_t timer_frequency_hz() {
-		return calibrated_hz;
+		return local_timer().calibrated_hz;
 	}
 
 	const char* calibrate_timer(
@@ -161,7 +191,7 @@ namespace x86_64::apic {
 			return "Timer reference unavailable";
 		}
 
-		if (calibrated_hz) {
+		if (local_timer().calibrated_hz) {
 			return "LAPIC timer already calibrated";
 		}
 
@@ -258,17 +288,13 @@ namespace x86_64::apic {
 			return "Unstable LAPIC timer frequency";
 		}
 
-		calibrated_hz = result.frequency_hz;
+		local_timer().calibrated_hz = result.frequency_hz;
 
 		return nullptr;
 	}
 
 	static constexpr uint32_t LVT_TIMER_PERIODIC =
 		1u << 17;
-
-	static uint64_t timer_interrupts = 0;
-
-	static bool timer_delivery_verified = false;
 
 	static bool timer_vector_in_service() {
 		const uint32_t offset =
@@ -296,8 +322,11 @@ namespace x86_64::apic {
 	}
 
 	static void timer_handler(const ExceptionFrame&) {
-		// Keep the monotonic clocksource updated.
-		(void)kernel::time::monotonic_ns();
+		// Only the BSP performs the regular
+		// monotonic clocksource maintenance.
+		if (percpu::current()->index == 0) {
+			(void)kernel::time::monotonic_ns();
+		}
 	}
 
 	static void timer_end(uint8_t) {
@@ -306,7 +335,7 @@ namespace x86_64::apic {
 		}
 
 		__atomic_add_fetch(
-			&timer_interrupts,
+			&local_timer().interrupts,
 			1,
 			__ATOMIC_RELAXED
 		);
@@ -314,7 +343,7 @@ namespace x86_64::apic {
 
 	uint64_t timer_interrupt_count() {
 		return __atomic_load_n(
-			&timer_interrupts,
+			&local_timer().interrupts,
 			__ATOMIC_RELAXED
 		);
 	}
@@ -403,9 +432,19 @@ namespace x86_64::apic {
 			return "Timer test requires interrupts disabled";
 		}
 
-		if (!kernel::time::available()
-			|| !kernel::time::healthy()) {
+		if (!hpet::available()) {
+			return "Timer test requires HPET";
+		}
+
+		if (percpu::current()->index == 0 &&
+			!kernel::time::healthy()) {
 			return "Timer test requires a healthy clocksource";
+		}
+
+		auto& timer = local_timer();
+
+		if (timer.delivery_verified) {
+			return "LAPIC timer already verified";
 		}
 
 		const uint32_t count = timer_reload(100);
@@ -414,83 +453,106 @@ namespace x86_64::apic {
 			return "Invalid LAPIC timer reload value";
 		}
 
-		if (!interrupts::install(
-				vectors::LAPIC_TIMER,
-				timer_handler,
-				{
-					timer_begin,
-					timer_end
-				}
-			)) {
-			return "Failed to install timer interrupt handler";
+		if (percpu::current()->index == 0) {
+			if (!interrupts::install(
+					vectors::LAPIC_TIMER,
+					timer_handler,
+					{
+						timer_begin,
+						timer_end
+					}
+				)) {
+
+				return "Failed to install timer interrupt handler";
+			}
+
+			__atomic_store_n(
+				&timer_binding_installed,
+				true,
+				__ATOMIC_RELEASE
+			);
+
+		} else if (!__atomic_load_n(
+					&timer_binding_installed,
+					__ATOMIC_ACQUIRE
+				)) {
+
+			return "BSP timer handler not installed";
+		}
+
+		const uint64_t period =
+			hpet::information().period_fs;
+
+		if (!period) {
+			return "Invalid HPET period";
+		}
+
+		const uint64_t timeout =
+			(500'000'000'000'000ull + period - 1)
+			/ period;
+
+		if (!hpet::information().counter_64bit &&
+			timeout > UINT32_MAX) {
+			return "HPET timeout exceeds counter range";
 		}
 
 		__atomic_store_n(
-			&timer_interrupts,
+			&timer.interrupts,
 			0,
 			__ATOMIC_RELAXED
 		);
 
-		const uint64_t start =
-			kernel::time::monotonic_ns();
+		const uint64_t start = hpet::counter();
 
 		if (!arm_timer(count, false)) {
 			return "Failed to arm one-shot timer";
 		}
 
-		// Well, here goes nothing.
 		asm volatile(
-			"sti\n\t"
-			"nop"
+			"sti; nop"
 			::: "memory", "cc"
 		);
 
-		constexpr uint64_t TIMEOUT_NS =
-			500'000'000ull;
+		for (uint64_t i = 0;
+			i < 64'000'000ull;
+			++i) {
 
-		constexpr uint64_t MAX_POLLS =
-			1'000'000ull;
-
-		for (uint64_t i = 0; i < MAX_POLLS; ++i) {
 			if (timer_interrupt_count() != 0) {
 				break;
 			}
 
-			const uint64_t now =
-				kernel::time::monotonic_ns();
+			if ((i & 63u) == 0 &&
+				hpet::elapsed(
+					start,
+					hpet::counter()
+				) >= timeout) {
 
-			if (now - start >= TIMEOUT_NS) {
 				break;
 			}
 
-			asm volatile("pause");
+			asm volatile("pause" ::: "memory");
 		}
 
-		asm volatile("cli" ::: "memory");
+		asm volatile("cli" ::: "memory", "cc");
 
 		disarm_timer();
 
-		if (!kernel::time::healthy()) {
+		if (percpu::current()->index == 0 &&
+			!kernel::time::healthy()) {
 			return "Clocksource failed during timer test";
 		}
 
-		if (timer_interrupt_count() == 0) {
-			return "LAPIC timer interrupt timed out";
-		}
-
 		if (timer_interrupt_count() != 1) {
-			return "Unexpected number of timer interrupts";
+			return "Unexpected LAPIC one-shot interrupt count";
 		}
 
-		if (timer_vector_in_service()) {
-			return "LAPIC timer interrupt remains in service";
+		if (timer_vector_in_service() ||
+			timer_vector_pending()) {
+
+			return "LAPIC timer interrupt not fully acknowledged";
 		}
 
-		if (timer_vector_pending()) {
-			return "Unexpected pending LAPIC timer interrupt";
-		}
-
-		timer_delivery_verified = true;
+		timer.delivery_verified = true;
 
 		return nullptr;
 	}
@@ -502,7 +564,9 @@ namespace x86_64::apic {
 			return "Periodic timer requires interrupts disabled";
 		}
 
-		if (!timer_delivery_verified) {
+		auto& timer = local_timer();
+
+		if (!timer.delivery_verified) {
 			return "LAPIC timer delivery not verified";
 		}
 
@@ -514,7 +578,7 @@ namespace x86_64::apic {
 		}
 
 		__atomic_store_n(
-			&timer_interrupts,
+			&timer.interrupts,
 			0,
 			__ATOMIC_RELAXED
 		);

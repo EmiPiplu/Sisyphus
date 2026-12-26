@@ -8,6 +8,7 @@
 #include "panic_smp.hpp"
 #include <memory/heap.hpp>
 #include <kernel/log/log.hpp>
+#include <kernel/sched/scheduler.hpp>
 #include <tests/smp_memory.hpp>
 #include <config.hpp>
 
@@ -64,15 +65,19 @@ namespace x86_64::smp {
             for (unsigned i = 0; i < vectors::COUNT; ++i) {
                 uint64_t handler = default_handler;
 
-                // Do not enable ordinary BSP IRQs on parked APs.
+                // Only install the interrupt paths
+                // explicitly supported on APs.
                 if (i < vectors::EXCEPTION_LIMIT ||
-                    i == vectors::IPI_PROBE ||
-                    i == vectors::IPI_TLB ||
-                    i == vectors::IPI_PAGING_TEST ||
-                    i == vectors::LAPIC_SPURIOUS) {
+					i == vectors::IPI_PROBE ||
+					i == vectors::IPI_TLB ||
+					i == vectors::IPI_PAGING_TEST ||
+					i == vectors::IPI_RESCHEDULE ||
+					i == vectors::SCHED_YIELD ||
+					i == vectors::LAPIC_TIMER ||
+					i == vectors::LAPIC_SPURIOUS) {
 
-                    handler = sisyphus_isr_table[i];
-                }
+					handler = sisyphus_isr_table[i];
+				}
 
                 early_idt[i] = descriptors::interrupt_gate(
                     handler,
@@ -297,6 +302,15 @@ namespace x86_64::smp {
                 }
             }
 
+            if (irq_ready &&
+                !kernel::scheduler::register_ap()) {
+
+                context->lapic_error =
+                    "AP scheduler registration failed";
+
+                irq_ready = false;
+            }
+
             publish(
                 *context,
                 irq_ready
@@ -313,14 +327,35 @@ namespace x86_64::smp {
                 }
             }
 
-            // Interruptible AP idle loop.
-            for (;;) {
-                asm volatile(
-                    "sti\n\t"
-                    "hlt"
-                    ::: "memory", "cc"
-                );
-            }
+            const bool halt_supported =
+				apic::timer_always_running();
+
+			for (;;) {
+				if (kernel::scheduler::ap_idle_work()) {
+					kernel::scheduler::yield();
+					continue;
+				}
+
+				if (!kernel::scheduler::local_preemption_enabled() ||
+					halt_supported) {
+
+					asm volatile(
+						"sti\n\t"
+						"hlt\n\t"
+						"cli"
+						::: "memory", "cc"
+					);
+
+				} else {
+					asm volatile(
+						"sti\n\t"
+						"nop\n\t"
+						"pause\n\t"
+						"cli"
+						::: "memory", "cc"
+					);
+				}
+			}
         }
 
     }

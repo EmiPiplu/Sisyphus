@@ -332,19 +332,29 @@ namespace kernel {
         return success ? out.count : -1;
     }
 
-    static void console_sink(char c, void*) {
+    static bool framebuffer_output_enabled = true;
+
+	static void console_sink(char c, void*) {
 		if (c == '\n') {
 			serial::raw::put('\r');
 		}
 
 		serial::raw::put(c);
 
-		if (graphics::console::raw::available()) {
+		if (framebuffer_output_enabled &&
+			graphics::console::raw::available()) {
+
 			graphics::console::raw::put_char(c);
 		}
 	}
 
 	namespace output {
+
+		void set_framebuffer_output(bool enabled) {
+			Guard guard;
+
+			framebuffer_output_enabled = enabled;
+		}
 
 		void write_unlocked(const char* text) {
 			while (*text) {

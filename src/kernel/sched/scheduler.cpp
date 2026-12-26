@@ -1,12 +1,17 @@
-#include <arch/x86_64/interrupts/vectors.hpp>
 #include "scheduler.hpp"
 
+#include <arch/x86_64/interrupts/vectors.hpp>
 #include <arch/x86_64/exceptions/exception_frame.hpp>
 #include <arch/x86_64/cpu/gdt.hpp>
-#include <arch/x86_64/interrupts/interrupts.hpp>
+#include <arch/x86_64/cpu/percpu.hpp>
 #include <arch/x86_64/cpu/registers.hpp>
+#include <arch/x86_64/smp/smp.hpp>
 #include <arch/x86_64/interrupts/apic.hpp>
+#include <arch/x86_64/interrupts/ipi.hpp>
+#include <arch/x86_64/interrupts/interrupts.hpp>
 #include <arch/x86_64/interrupts/interrupt_guard.hpp>
+#include <memory/heap.hpp>
+#include <kernel/sync/spinlock.hpp>
 #include <kernel/panic/panic.hpp>
 #include <kernel/time/clocksource.hpp>
 
@@ -23,343 +28,598 @@ namespace kernel::scheduler {
 
     using x86_64::ExceptionFrame;
 
-	static bool preemption_enabled = false;
+    namespace apic = x86_64::apic;
+    namespace smp = x86_64::smp;
+    namespace vectors = x86_64::vectors;
 
-	static constexpr uint32_t QUANTUM_TICKS = 4;
+    static constexpr uint32_t QUANTUM_TICKS = 4;
+	static constexpr ThreadId MAX_THREADS =
+		MAX_KERNEL_THREADS + 1;
 
-	static uint32_t ticks_left = QUANTUM_TICKS;
+	static constexpr size_t STACK_BYTES =
+		KERNEL_STACK_BYTES;
 
-	static uint64_t timer_switches = 0;
+	static constexpr size_t STARTUP_STACK_RESERVE =
+	    3 * (STACK_BYTES + 64);
 
-    static constexpr ThreadId MAX_THREADS = 4;
+	static bool timer_selector_ready = false;
 
-    static constexpr size_t STACK_BYTES =
-        64 * 1024;
-
-	static uint64_t wakeups = 0;
-
-	enum class State {
-		Empty,
-		Runnable,
-		Running,
-		Sleeping,
-		Finished
-	};
+    enum class State : uint32_t {
+        Empty,
+        Runnable,
+        Running,
+        Sleeping,
+        Finishing,
+        Finished
+    };
 
     struct Thread {
-		State state;
+        uint32_t state = 0;
+        uint32_t owner = 0;
 
-		Entry entry;
+        Entry entry = nullptr;
+        ExceptionFrame* frame = nullptr;
 
-		ExceptionFrame* frame;
+        uint64_t wake_deadline_ns = 0;
+    };
 
-		uint64_t wake_deadline_ns;
-	};
+    struct alignas(64) CpuState {
+        Thread idle {};
 
-    static Thread threads[MAX_THREADS] {};
+        uint64_t timer_switches = 0;
+        uint64_t wakeups = 0;
 
-    alignas(16) static uint8_t
-        stacks[MAX_THREADS - 1][STACK_BYTES];
+        ThreadId current = 0;
+        ThreadId retiring = 0;
 
-    static ThreadId current = 0;
+        uint32_t ticks_left = 0;
 
-    static bool ready = false;
+        bool ready = false;
+        bool preemption_enabled = false;
+    };
+
+    static_assert(sizeof(CpuState) == 64);
+
+    static constinit CpuState cpu_states[
+        smp::MAX_PROCESSORS
+    ] {};
+
+    static constinit sync::SpinLock scheduler_lock {};
+
+    static Thread threads[MAX_THREADS - 1] {};
+
+    static void* stacks[MAX_THREADS - 1] {};
+
+    static uint32_t local_index() {
+        const uint32_t index =
+            x86_64::percpu::current()->index;
+
+        if (index >= smp::MAX_PROCESSORS) {
+            panic("Invalid scheduler CPU index");
+        }
+
+        return index;
+    }
+
+    static CpuState& local_state() {
+        return cpu_states[local_index()];
+    }
+
+    static Thread& thread_at(
+        CpuState& cpu,
+        ThreadId id
+    ) {
+        if (id >= MAX_THREADS) {
+            panic("Invalid scheduler thread ID");
+        }
+
+        return id == 0
+            ? cpu.idle
+            : threads[id - 1];
+    }
+
+    static State state_of(
+        const Thread& thread
+    ) {
+        return static_cast<State>(
+            __atomic_load_n(
+                &thread.state,
+                __ATOMIC_ACQUIRE
+            )
+        );
+    }
+
+    static void set_state(
+        Thread& thread,
+        State state
+    ) {
+        __atomic_store_n(
+            &thread.state,
+            static_cast<uint32_t>(state),
+            __ATOMIC_RELEASE
+        );
+    }
+
+    // Called on the owner CPU, with the scheduler locked.
+    // Execution must have reached a different stack.
+    static void finish_retired_locked(
+        CpuState& cpu,
+        uint32_t index
+    ) {
+        if (!cpu.retiring) {
+            return;
+        }
+
+        const ThreadId id = cpu.retiring;
+
+        if (id == cpu.current) {
+            panic("Retiring thread still owns the CPU");
+        }
+
+        auto& thread = thread_at(cpu, id);
+
+        if (thread.owner != index ||
+            state_of(thread) != State::Finishing) {
+
+            panic("Invalid retiring thread");
+        }
+
+        cpu.retiring = 0;
+
+        set_state(thread, State::Finished);
+    }
+
+    static void register_local_locked(
+        CpuState& cpu,
+        uint32_t index
+    ) {
+        cpu.idle.owner = index;
+
+        set_state(cpu.idle, State::Running);
+
+        cpu.current = 0;
+        cpu.ticks_left = QUANTUM_TICKS;
+        cpu.ready = true;
+    }
 
     static void yield_interrupt(
         const ExceptionFrame&
     ) {}
 
-    static ExceptionFrame* select_next(
+    // The wakeup IPI only wakes the AP.
+    // Its idle loop decides whether to schedule.
+    static bool wake_begin(uint8_t vector) {
+        return vector == vectors::IPI_RESCHEDULE &&
+            apic::in_service(vector);
+    }
+
+    static void wake_interrupt(
+        const ExceptionFrame&
+    ) {}
+
+    static void wake_end(uint8_t vector) {
+        if (!apic::end_of_interrupt() ||
+            apic::in_service(vector)) {
+
+            panic("Scheduler wake IPI EOI failed");
+        }
+    }
+
+    static ExceptionFrame* select_next_locked(
+        CpuState& cpu,
+        uint32_t index,
         ExceptionFrame* frame
     ) {
-        auto& old = threads[current];
+        if (!cpu.ready) {
+            panic("Scheduling on an unregistered CPU");
+        }
 
-		if (old.state == State::Running) {
-			old.frame = frame;
+        finish_retired_locked(cpu, index);
 
-			old.state = State::Runnable;
+        auto& old = thread_at(cpu, cpu.current);
 
-		} else if (old.state == State::Sleeping) {
-			old.frame = frame;
+        if (old.owner != index) {
+            panic("Outgoing thread has wrong CPU owner");
+        }
 
-		} else if (old.state != State::Finished) {
-			panic("Invalid outgoing thread state");
-		}
+        switch (state_of(old)) {
+            case State::Running:
+                old.frame = frame;
+                set_state(old, State::Runnable);
+                break;
+
+            case State::Sleeping:
+                old.frame = frame;
+                break;
+
+            case State::Finishing:
+                if (!cpu.current) {
+                    panic("Idle context cannot terminate");
+                }
+
+                cpu.retiring = cpu.current;
+                break;
+
+            default:
+                panic("Invalid outgoing thread state");
+        }
 
         for (ThreadId step = 1;
              step <= MAX_THREADS;
              ++step) {
 
             const ThreadId id =
-                (current + step) % MAX_THREADS;
+                (cpu.current + step) % MAX_THREADS;
 
-            auto& next = threads[id];
+            auto& next = thread_at(cpu, id);
 
-            if (next.state != State::Runnable) {
+            if (state_of(next) != State::Runnable ||
+                next.owner != index) {
+
                 continue;
             }
 
             auto* resume = next.frame;
 
             if (!resume) {
-                panic(
-                    "Runnable thread has no saved frame"
-                );
+                panic("Runnable thread has no saved frame");
             }
 
             next.frame = nullptr;
-            next.state = State::Running;
 
-			current = id;
+            set_state(next, State::Running);
 
-			ticks_left = QUANTUM_TICKS;
+            cpu.current = id;
+            cpu.ticks_left = QUANTUM_TICKS;
 
-			return resume;
+            return resume;
         }
 
         panic("No runnable kernel thread");
     }
 
-	static bool wake_sleepers() {
-		bool have_time = false;
-		bool woke = false;
+    static ExceptionFrame* select_next(
+        ExceptionFrame* frame
+    ) {
+        sync::IrqSpinGuard guard(scheduler_lock);
 
-		uint64_t now = 0;
+        return select_next_locked(
+            local_state(),
+            local_index(),
+            frame
+        );
+    }
 
-		for (ThreadId id = 1;
-			id < MAX_THREADS;
-			++id) {
+    static bool wake_sleepers_locked(
+        CpuState& cpu,
+        uint32_t index
+    ) {
+        bool have_time = false;
+        bool woke = false;
 
-			auto& thread = threads[id];
+        uint64_t now = 0;
 
-			if (thread.state != State::Sleeping) {
-				continue;
-			}
+        for (ThreadId id = 1;
+             id < MAX_THREADS;
+             ++id) {
 
-			if (!have_time) {
-				now = kernel::time::monotonic_ns();
+            auto& thread = thread_at(cpu, id);
 
-				if (!kernel::time::healthy()) {
-					panic(
-						"Clocksource failed while "
-						"threads sleeping"
-					);
-				}
+            if (state_of(thread) != State::Sleeping ||
+                thread.owner != index) {
 
-				have_time = true;
-			}
+                continue;
+            }
 
-			if (now < thread.wake_deadline_ns) {
-				continue;
-			}
+            if (!have_time) {
+                now = kernel::time::monotonic_ns();
 
-			if (!thread.frame) {
-				panic(
-					"Sleeping thread has no saved frame"
-				);
-			}
+                if (!kernel::time::healthy()) {
+                    panic(
+                        "Clocksource failed while "
+                        "threads sleeping"
+                    );
+                }
 
-			thread.wake_deadline_ns = 0;
+                have_time = true;
+            }
 
-			thread.state = State::Runnable;
+            if (now < thread.wake_deadline_ns) {
+                continue;
+            }
 
-			woke = true;
+            if (!thread.frame) {
+                panic("Sleeping thread has no saved frame");
+            }
 
-			__atomic_add_fetch(
-				&wakeups,
-				1,
-				__ATOMIC_RELAXED
-			);
-		}
+            thread.wake_deadline_ns = 0;
 
-		return woke;
-	}
+            set_state(thread, State::Runnable);
 
-	static bool request_sleep(
-		uint64_t value,
-		bool relative
-	) {
-		x86_64::InterruptGuard guard;
+            woke = true;
 
-		if (!ready ||
-			!preemption_enabled ||
-			!guard.was_enabled() ||
-			current == 0 ||
-			threads[current].state != State::Running) {
+            __atomic_add_fetch(
+                &cpu.wakeups,
+                1,
+                __ATOMIC_RELAXED
+            );
+        }
 
-			return false;
-		}
+        return woke;
+    }
 
-		const uint64_t now =
-			kernel::time::monotonic_ns();
+    static bool request_sleep(
+        uint64_t value,
+        bool relative
+    ) {
+        x86_64::InterruptGuard irq;
+        auto& cpu = local_state();
 
-		if (!kernel::time::healthy()) {
-			return false;
-		}
+        if (!cpu.ready ||
+            !cpu.preemption_enabled ||
+            !irq.was_enabled() ||
+            cpu.current == 0) {
 
-		if (relative &&
-			value > UINT64_MAX - now) {
+            return false;
+        }
 
-			return false;
-		}
+        const ThreadId id = cpu.current;
+        const uint32_t index = local_index();
 
-		const uint64_t deadline =
-			relative ? now + value : value;
+        const uint64_t now =
+            kernel::time::monotonic_ns();
 
-		if (deadline <= now) {
-			return true;
-		}
+        if (!kernel::time::healthy() ||
+            (relative && value > UINT64_MAX - now)) {
 
-		const ThreadId id = current;
+            return false;
+        }
 
-		auto& thread = threads[id];
+        const uint64_t deadline =
+            relative ? now + value : value;
 
-		thread.wake_deadline_ns = deadline;
+        {
+            sync::IrqSpinGuard guard(scheduler_lock);
 
-		thread.state = State::Sleeping;
+            auto& thread = thread_at(cpu, id);
 
-		yield();
+            if (thread.owner != index ||
+                state_of(thread) != State::Running) {
 
-		// Execution resumes here after the scheduler
-		// has woken and rescheduled this thread.
+                return false;
+            }
 
-		if (current != id ||
-			thread.state != State::Running ||
-			thread.wake_deadline_ns != 0) {
+            if (deadline <= now) {
+                return true;
+            }
 
-			panic(
-				"Sleeping thread resumed incorrectly"
-			);
-		}
+            thread.wake_deadline_ns = deadline;
 
-		return true;
-	}
+            set_state(thread, State::Sleeping);
+        }
 
-	bool sleep_until(uint64_t deadline_ns) {
-		return request_sleep(
-			deadline_ns,
-			false
-		);
-	}
+        // Never hold the scheduler lock across a switch.
+        yield();
 
-	bool sleep_for_ns(uint64_t duration_ns) {
-		return request_sleep(
-			duration_ns,
-			true
-		);
-	}
+        {
+            sync::IrqSpinGuard guard(scheduler_lock);
 
-	uint64_t wake_count() {
-		return __atomic_load_n(
-			&wakeups,
-			__ATOMIC_RELAXED
-		);
-	}
+            const auto& thread = thread_at(cpu, id);
 
-	static ExceptionFrame* timer_resume(
-		ExceptionFrame* frame
-	) {
-		if (!preemption_enabled) {
-			return frame;
-		}
+            if (cpu.current != id ||
+                thread.owner != index ||
+                state_of(thread) != State::Running ||
+                thread.wake_deadline_ns != 0) {
 
-		const bool woke = wake_sleepers();
+                panic("Sleeping thread resumed incorrectly");
+            }
+        }
 
-		if (--ticks_left != 0 &&
-			!(woke && current == 0)) {
+        return true;
+    }
 
-			return frame;
-		}
+    bool sleep_until(uint64_t deadline_ns) {
+        return request_sleep(deadline_ns, false);
+    }
 
-		const ThreadId previous = current;
+    bool sleep_for_ns(uint64_t duration_ns) {
+        return request_sleep(duration_ns, true);
+    }
 
-		auto* next = select_next(frame);
+    uint64_t wake_count() {
+        return __atomic_load_n(
+            &local_state().wakeups,
+            __ATOMIC_RELAXED
+        );
+    }
 
-		if (previous != current) {
-			__atomic_add_fetch(
-				&timer_switches,
-				1,
-				__ATOMIC_RELAXED
-			);
-		}
+    static ExceptionFrame* timer_resume(
+        ExceptionFrame* frame
+    ) {
+        auto& cpu = local_state();
 
-		return next;
-	}
+        if (!cpu.ready || !cpu.preemption_enabled) {
+            return frame;
+        }
 
-	bool enable_preemption() {
-		x86_64::InterruptGuard guard;
+        sync::IrqSpinGuard guard(scheduler_lock);
 
-		if (!ready || preemption_enabled) {
+        const uint32_t index = local_index();
+
+        const bool woke =
+            wake_sleepers_locked(cpu, index);
+
+        if (--cpu.ticks_left != 0 &&
+            !(woke && cpu.current == 0)) {
+
+            return frame;
+        }
+
+        const ThreadId previous = cpu.current;
+
+        auto* next = select_next_locked(
+            cpu,
+            index,
+            frame
+        );
+
+        if (previous != cpu.current) {
+            __atomic_add_fetch(
+                &cpu.timer_switches,
+                1,
+                __ATOMIC_RELAXED
+            );
+        }
+
+        return next;
+    }
+
+    bool enable_preemption() {
+		x86_64::InterruptGuard irq;
+
+		auto& cpu = local_state();
+
+		if (!cpu.ready ||
+			cpu.preemption_enabled ||
+			local_index() != 0) {
+
 			return false;
 		}
 
 		if (!x86_64::interrupts::attach_resume_selector(
-				x86_64::vectors::LAPIC_TIMER,
+				vectors::LAPIC_TIMER,
 				timer_resume
 			)) {
 
 			return false;
 		}
 
-		ticks_left = QUANTUM_TICKS;
+		cpu.ticks_left = QUANTUM_TICKS;
+		cpu.preemption_enabled = true;
 
-		preemption_enabled = true;
+		__atomic_store_n(
+			&timer_selector_ready,
+			true,
+			__ATOMIC_RELEASE
+		);
 
 		return true;
 	}
 
-	bool reap(ThreadId id) {
-		x86_64::InterruptGuard guard;
+	bool enable_ap_preemption() {
+		x86_64::InterruptGuard irq;
 
-		if (!ready ||
-			current != 0 ||
-			id == 0 ||
-			id >= MAX_THREADS ||
-			threads[id].state != State::Finished) {
+		auto& cpu = local_state();
+
+		if (local_index() == 0 ||
+			!cpu.ready ||
+			cpu.preemption_enabled ||
+			!__atomic_load_n(
+				&timer_selector_ready,
+				__ATOMIC_ACQUIRE
+			)) {
 
 			return false;
 		}
 
-		threads[id] = {};
+		cpu.ticks_left = QUANTUM_TICKS;
+		cpu.preemption_enabled = true;
 
 		return true;
 	}
 
-	uint64_t timer_switch_count() {
+	bool local_preemption_enabled() {
+		x86_64::InterruptGuard irq;
+
+		return local_state().preemption_enabled;
+	}
+
+	uint64_t timer_switch_count_on(
+		uint32_t index
+	) {
+		if (index >= smp::MAX_PROCESSORS) {
+			panic("Invalid CPU scheduler index");
+		}
+
 		return __atomic_load_n(
-			&timer_switches,
+			&cpu_states[index].timer_switches,
 			__ATOMIC_RELAXED
 		);
 	}
 
+    uint64_t timer_switch_count() {
+        return __atomic_load_n(
+            &local_state().timer_switches,
+            __ATOMIC_RELAXED
+        );
+    }
+
     [[noreturn]]
     static void thread_entry() {
+        auto& cpu = local_state();
 
-        if (current == 0 ||
-            threads[current].state != State::Running) {
+        const ThreadId id = cpu.current;
+        const uint32_t index = local_index();
+
+        if (!cpu.ready ||
+            !id ||
+            id >= MAX_THREADS) {
+
             panic("Invalid thread entry");
+        }
+
+        Entry entry;
+
+        {
+            sync::IrqSpinGuard guard(scheduler_lock);
+
+            const auto& thread = thread_at(cpu, id);
+
+            if (state_of(thread) != State::Running ||
+                thread.owner != index ||
+                !thread.entry) {
+
+                panic("Invalid thread entry state");
+            }
+
+            entry = thread.entry;
         }
 
         const auto base =
             reinterpret_cast<uintptr_t>(
-                stacks[current - 1]
+                stacks[id - 1]
             );
+
+		if (!base) {
+			panic("Running thread has no allocated stack");
+		}
 
         const auto rsp = x86_64::read_rsp();
 
         if (rsp < base ||
             rsp >= base + STACK_BYTES) {
+
             panic("Thread running on wrong stack");
         }
 
-        // Execute the thread's supplied function.
-        threads[current].entry();
+        entry();
 
-        // Returning from the function terminates
-        // the thread.
         asm volatile("cli" ::: "memory", "cc");
 
-        threads[current].state = State::Finished;
+        {
+            sync::IrqSpinGuard guard(scheduler_lock);
+
+            auto& thread = thread_at(cpu, id);
+
+            if (cpu.current != id ||
+                thread.owner != index ||
+                state_of(thread) != State::Running) {
+
+                panic("Invalid terminating thread state");
+            }
+
+            set_state(thread, State::Finishing);
+        }
 
         yield();
 
@@ -367,106 +627,375 @@ namespace kernel::scheduler {
     }
 
     bool initialise() {
-        if (ready) {
+
+		if (local_index() != 0 ||
+			!::memory::heap::reserve_available(
+				STARTUP_STACK_RESERVE
+			)) {
+
+			return false;
+		}
+
+        sync::IrqSpinGuard guard(scheduler_lock);
+
+        auto& cpu = local_state();
+
+        if (local_index() != 0 || cpu.ready) {
             return false;
         }
 
         if (!x86_64::interrupts::install(
-                x86_64::vectors::SCHED_YIELD,
+                vectors::SCHED_YIELD,
                 yield_interrupt,
                 {},
                 select_next
             )) {
+
             return false;
         }
 
-        threads[0].state = State::Running;
+        if (!x86_64::interrupts::install(
+                vectors::IPI_RESCHEDULE,
+                wake_interrupt,
+                {
+                    wake_begin,
+                    wake_end
+                }
+            )) {
 
-        ready = true;
+            x86_64::interrupts::remove(
+                vectors::SCHED_YIELD
+            );
+
+            return false;
+        }
+
+        register_local_locked(cpu, 0);
 
         return true;
     }
-    ThreadId create(Entry entry) {
-		x86_64::InterruptGuard guard;
-        if (!ready || !entry || current != 0) {
-            return INVALID_THREAD;
+
+    bool register_ap() {
+        sync::IrqSpinGuard guard(scheduler_lock);
+
+        const uint32_t index = local_index();
+        auto& cpu = local_state();
+
+        if (!index ||
+            index >= smp::count() ||
+            !cpu_states[0].ready ||
+            cpu.ready) {
+
+            return false;
         }
+
+        register_local_locked(cpu, index);
+
+        return true;
+    }
+
+    bool ap_idle_work() {
+        x86_64::InterruptGuard irq;
+
+        sync::IrqSpinGuard guard(scheduler_lock);
+
+        const uint32_t index = local_index();
+        auto& cpu = local_state();
+
+        if (!index ||
+            !cpu.ready ||
+            cpu.current != 0 ||
+            irq.was_enabled()) {
+
+            panic("Invalid AP scheduler idle context");
+        }
+
+        finish_retired_locked(cpu, index);
 
         for (ThreadId id = 1;
              id < MAX_THREADS;
              ++id) {
 
-            if (threads[id].state != State::Empty) {
-                continue;
+            const auto& thread = thread_at(cpu, id);
+
+            if (thread.owner == index &&
+                state_of(thread) == State::Runnable) {
+
+                return true;
             }
-
-            const uintptr_t top =
-                reinterpret_cast<uintptr_t>(
-                    stacks[id - 1]
-                ) + STACK_BYTES;
-
-            // System V AMD64 function entry requires
-            // the stack pointer to be 8 modulo 16.
-            const uintptr_t rsp = top - 8;
-
-            *reinterpret_cast<uint64_t*>(rsp) = 0;
-
-            auto* frame = new (
-                reinterpret_cast<void*>(
-                    rsp - sizeof(ExceptionFrame)
-                )
-            ) ExceptionFrame {};
-
-            frame->vector = x86_64::vectors::SCHED_YIELD;
-
-            frame->rip =
-                reinterpret_cast<uint64_t>(
-                    thread_entry
-                );
-
-            frame->cs =
-                x86_64::gdt::KERNEL_CODE;
-
-            frame->rflags = 0x202;
-
-            frame->rsp = rsp;
-
-            frame->ss =
-                x86_64::gdt::KERNEL_DATA;
-
-            threads[id] = {
-				State::Runnable,
-				entry,
-				frame,
-				0
-			};
-
-            return id;
         }
 
-        return INVALID_THREAD;
+        return false;
     }
+
+    ThreadId create_on(
+		uint32_t cpu_index,
+		Entry entry
+	) {
+		x86_64::InterruptGuard irq;
+
+		auto& bsp = local_state();
+
+		if (local_index() != 0 ||
+			!bsp.ready ||
+			bsp.current != 0 ||
+			!entry ||
+			cpu_index >= smp::MAX_PROCESSORS) {
+
+			return INVALID_THREAD;
+		}
+
+		const smp::Processor* target = nullptr;
+
+		if (cpu_index != 0) {
+			target = smp::processor_at(cpu_index);
+
+			if (!target ||
+				!x86_64::ipi::ready() ||
+				smp::ap_stage(cpu_index) !=
+					smp::ApStage::Parked) {
+
+				return INVALID_THREAD;
+			}
+		}
+
+		ThreadId id = INVALID_THREAD;
+
+		// Find an available thread slot.
+
+		{
+			sync::IrqSpinGuard guard(scheduler_lock);
+
+			if (!cpu_states[cpu_index].ready) {
+				return INVALID_THREAD;
+			}
+
+			finish_retired_locked(bsp, 0);
+
+			for (ThreadId candidate = 1;
+				candidate < MAX_THREADS;
+				++candidate) {
+
+				if (state_of(
+						threads[candidate - 1]
+					) != State::Empty) {
+
+					continue;
+				}
+
+				if (stacks[candidate - 1]) {
+					panic(
+						"Empty thread slot still owns a stack"
+					);
+				}
+
+				id = candidate;
+
+				break;
+			}
+		}
+
+		if (id == INVALID_THREAD) {
+			return INVALID_THREAD;
+		}
+
+		// Allocate without holding scheduler_lock.
+
+		void* stack =
+			::memory::heap::allocate(STACK_BYTES);
+
+		if (!stack) {
+			return INVALID_THREAD;
+		}
+
+		const auto base =
+			reinterpret_cast<uintptr_t>(stack);
+
+		if (base & 15u) {
+			panic("Misaligned kernel thread stack");
+		}
+
+		const uintptr_t top =
+			base + STACK_BYTES;
+
+		const uintptr_t rsp = top - 8;
+
+		*reinterpret_cast<uint64_t*>(rsp) = 0;
+
+		auto* frame = new (
+			reinterpret_cast<void*>(
+				rsp - sizeof(ExceptionFrame)
+			)
+		) ExceptionFrame {};
+
+		frame->vector =
+			vectors::SCHED_YIELD;
+
+		frame->rip =
+			reinterpret_cast<uint64_t>(
+				thread_entry
+			);
+
+		frame->cs =
+			x86_64::gdt::KERNEL_CODE;
+
+		frame->rflags = 0x202;
+
+		frame->rsp = rsp;
+
+		frame->ss =
+			x86_64::gdt::KERNEL_DATA;
+
+		// Publish the completed thread.
+
+		{
+			sync::IrqSpinGuard guard(scheduler_lock);
+
+			auto& thread = threads[id - 1];
+
+			if (state_of(thread) != State::Empty ||
+				stacks[id - 1]) {
+
+				panic(
+					"Thread slot changed during allocation"
+				);
+			}
+
+			stacks[id - 1] = stack;
+
+			thread.owner = cpu_index;
+			thread.entry = entry;
+			thread.frame = frame;
+			thread.wake_deadline_ns = 0;
+
+			set_state(thread, State::Runnable);
+		}
+
+		// Wake the remote scheduler if necessary.
+
+		if (target) {
+			if (const char* error =
+					apic::send_fixed(
+						target->apic_id,
+						vectors::IPI_RESCHEDULE
+					)) {
+
+				panic(error);
+			}
+		}
+
+		return id;
+	}
+
+    ThreadId create(Entry entry) {
+        return create_on(0, entry);
+    }
+
     void yield() {
-        if (!ready) {
-            panic("Scheduler not initialised");
+        if (!local_state().ready) {
+            panic("Scheduler not initialised on this CPU");
         }
 
         asm volatile(
             "int %0"
             :
-            : "i"(unsigned(x86_64::vectors::SCHED_YIELD))
+            : "i"(unsigned(vectors::SCHED_YIELD))
             : "memory", "cc"
         );
     }
 
     bool finished(ThreadId id) {
-		x86_64::InterruptGuard guard;
-        return id < MAX_THREADS &&
-            threads[id].state == State::Finished;
+        x86_64::InterruptGuard irq;
+
+        auto& cpu = local_state();
+
+        if (!cpu.ready ||
+            id == 0 ||
+            id >= MAX_THREADS) {
+
+            return false;
+        }
+
+        // A local terminating thread may have returned
+        // us to this stack through a yield or timer.
+        if (cpu.retiring) {
+            sync::IrqSpinGuard guard(scheduler_lock);
+
+            finish_retired_locked(
+                cpu,
+                local_index()
+            );
+        }
+
+        // Do not acquire the scheduler lock merely to
+        // poll a remote worker's completion.
+        return state_of(threads[id - 1]) ==
+            State::Finished;
     }
 
+    bool reap(ThreadId id) {
+		x86_64::InterruptGuard irq;
+
+		auto& bsp = local_state();
+
+		if (local_index() != 0 ||
+			!bsp.ready ||
+			bsp.current != 0 ||
+			id == 0 ||
+			id >= MAX_THREADS) {
+
+			return false;
+		}
+
+		void* stack = nullptr;
+
+		{
+			sync::IrqSpinGuard guard(scheduler_lock);
+
+			finish_retired_locked(bsp, 0);
+
+			auto& thread = threads[id - 1];
+
+			if (state_of(thread) != State::Finished) {
+				return false;
+			}
+
+			stack = stacks[id - 1];
+
+			if (!stack) {
+				panic(
+					"Finished thread has no allocated stack"
+				);
+			}
+
+			stacks[id - 1] = nullptr;
+
+			thread.owner = 0;
+			thread.entry = nullptr;
+			thread.frame = nullptr;
+			thread.wake_deadline_ns = 0;
+
+			set_state(thread, State::Empty);
+		}
+
+		// The thread has retired from its stack.
+		// Release memory outside scheduler_lock.
+
+		if (!::memory::heap::release(stack)) {
+			panic(
+				"Failed to release kernel thread stack"
+			);
+		}
+
+		return true;
+	}
+
     ThreadId current_id() {
-        return current;
+        const auto& cpu = local_state();
+
+        return cpu.ready
+            ? cpu.current
+            : INVALID_THREAD;
     }
 
 }

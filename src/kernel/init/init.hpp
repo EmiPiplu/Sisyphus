@@ -19,4 +19,5 @@ namespace kernel::init {
 	void rtc();
 	void smp_paging();
 	void smp_startup();
+	void ap_preemption();
 }

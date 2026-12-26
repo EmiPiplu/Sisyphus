@@ -83,6 +83,8 @@ namespace x86_64::apic {
 
 	uint64_t timer_interrupt_count();
 
+	bool timer_always_running();
+
 	// Initial hardware APIC ID of the executing CPU.
 	uint32_t initial_id();
 

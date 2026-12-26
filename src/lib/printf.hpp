@@ -6,6 +6,9 @@ namespace kernel {
 
 	namespace output {
 
+		// Acquires output::Guard internally.
+		void set_framebuffer_output(bool enabled);
+
 		// Caller must already hold output::Guard.
 
 		void write_unlocked(const char* text);

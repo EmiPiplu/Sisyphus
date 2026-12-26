@@ -7,7 +7,8 @@
 namespace kernel::sync {
 
     class SpinLock {
-        alignas(4) uint32_t state_ = 0;
+        alignas(4) uint32_t next_ = 0;
+        alignas(4) uint32_t serving_ = 0;
 
     public:
         constexpr SpinLock() noexcept = default;
@@ -15,13 +16,22 @@ namespace kernel::sync {
         SpinLock(const SpinLock&) = delete;
         SpinLock& operator=(const SpinLock&) = delete;
 
+        // Acquire only if nobody owns the lock or
+        // has a ticket ahead of us.
+        //
+        // A failed attempt must not consume a ticket.
         bool try_lock() {
-            uint32_t expected = 0;
+            const uint32_t serving = __atomic_load_n(
+                &serving_,
+                __ATOMIC_ACQUIRE
+            );
+
+            uint32_t expected = serving;
 
             return __atomic_compare_exchange_n(
-                &state_,
+                &next_,
                 &expected,
-                1u,
+                serving + 1u,
                 false,
                 __ATOMIC_ACQUIRE,
                 __ATOMIC_RELAXED
@@ -29,35 +39,41 @@ namespace kernel::sync {
         }
 
         void lock() {
-			for (;;) {
-				if (try_lock()) {
-					return;
-				}
+            // Reserve our unique position in the queue.
+            const uint32_t ticket = __atomic_fetch_add(
+                &next_,
+                1u,
+                __ATOMIC_RELAXED
+            );
 
-				//Why does the lock know about paging?
-				//Because without it the 8th core will always fail its bringup tests
-				x86_64::tlb::poll_pending();
+            // Wait until our ticket becomes the owner.
+            while (__atomic_load_n(
+                &serving_,
+                __ATOMIC_ACQUIRE
+            ) != ticket) {
 
-				while (__atomic_load_n(
-					&state_,
-					__ATOMIC_RELAXED
-				)) {
-					x86_64::tlb::poll_pending();
+                // A CPU waiting with IF clear must
+                // still service pending TLB invalidations.
+                x86_64::tlb::poll_pending();
 
-					asm volatile(
-						"pause"
-						:
-						:
-						: "memory"
-					);
-				}
-			}
-		}
+                asm volatile(
+                    "pause"
+                    ::: "memory"
+                );
+            }
+        }
 
         void unlock() {
+            // Only the current owner may advance
+            // the serving counter.
+            const uint32_t serving = __atomic_load_n(
+                &serving_,
+                __ATOMIC_RELAXED
+            );
+
             __atomic_store_n(
-                &state_,
-                0u,
+                &serving_,
+                serving + 1u,
                 __ATOMIC_RELEASE
             );
         }
@@ -70,27 +86,30 @@ namespace kernel::sync {
         )
     );
 
-	class IrqSpinGuard {
-		x86_64::InterruptGuard irq_;
-		SpinLock& lock_;
+    class IrqSpinGuard {
+        x86_64::InterruptGuard irq_;
+        SpinLock& lock_;
 
-	public:
-		explicit IrqSpinGuard(SpinLock& lock)
-			: irq_{},
-			lock_(lock) {
+    public:
+        explicit IrqSpinGuard(SpinLock& lock)
+            : irq_{},
+              lock_(lock) {
 
-			lock_.lock();
-		}
+            lock_.lock();
+        }
 
-		~IrqSpinGuard() {
-			lock_.unlock();
+        ~IrqSpinGuard() {
+            lock_.unlock();
 
-			// irq_ restores the previous interrupt
-			// state after the lock has been released.
-		}
+            // irq_ restores IF only after the lock
+            // has been released.
+        }
 
-		IrqSpinGuard(const IrqSpinGuard&) = delete;
-		IrqSpinGuard& operator=(const IrqSpinGuard&) = delete;
-	};
+        IrqSpinGuard(const IrqSpinGuard&) = delete;
+
+        IrqSpinGuard& operator=(
+            const IrqSpinGuard&
+        ) = delete;
+    };
 
 }

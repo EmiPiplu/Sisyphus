@@ -495,7 +495,8 @@ void timer_interrupts() {
         selftest::spinlocks();
     }
 
-    constexpr uint32_t frequency = 100;
+    constexpr uint32_t frequency =
+    	config::LAPIC_TIMER_HZ;
 
     if (const char* error =
             apic::start_periodic_timer(frequency)) {

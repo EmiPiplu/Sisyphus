@@ -17,4 +17,18 @@ namespace config {
     inline constexpr PanicDemo PANIC_DEMO =
         PanicDemo::Disabled;
 
+	inline constexpr unsigned LAPIC_TIMER_HZ = 100;
+
+	enum class FramebufferHammerMode {
+		Disabled,
+		Parallel,
+		Shared
+	};
+
+	inline constexpr FramebufferHammerMode FRAMEBUFFER_HAMMER =
+		FramebufferHammerMode::Parallel;
+
+	inline constexpr unsigned FRAMEBUFFER_HAMMER_BASE_MS =
+		250;
+
 }

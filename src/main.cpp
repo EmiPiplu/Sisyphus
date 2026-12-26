@@ -44,8 +44,20 @@ void kernel_main(const void* boot_info) {
 	kernel::init::tsc();
 	kernel::init::clocksource();
 	kernel::init::rtc();
-	kernel::init::smp_paging();
-	kernel::init::smp_startup();
+    kernel::init::smp_paging();
+
+    if (!kernel::scheduler::initialise()) {
+        kernel::panic(
+            "Failed to initialise scheduler"
+        );
+    }
+
+    KLog(
+        LogLevel::Ok,
+        "Scheduler initialised"
+    );
+
+    kernel::init::smp_startup();
 	if (x86_64::ipi::test_all()) {
 		KLog(
 			LogLevel::Ok,
@@ -141,17 +153,6 @@ void kernel_main(const void* boot_info) {
 
 	kernel::init::timer_interrupts();
 
-	if (!kernel::scheduler::initialise()) {
-		kernel::panic(
-			"Failed to initialise scheduler"
-		);
-	}
-
-	KLog(
-		LogLevel::Ok,
-		"Scheduler initialised"
-	);
-
 	if constexpr (config::RUN_SELF_TESTS) {
 		selftest::scheduler();
 	}
@@ -167,10 +168,19 @@ void kernel_main(const void* boot_info) {
 		"Preemptive scheduler enabled"
 	);
 
-	if constexpr (config::RUN_SELF_TESTS) {
-		selftest::preemption();
+    if constexpr (config::RUN_SELF_TESTS) {
+        selftest::preemption();
 
-		selftest::sleeping();
+        selftest::sleeping();
+
+        selftest::smp_scheduler();
+    }
+
+	kernel::init::ap_preemption();
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		selftest::smp_runtime();
+		selftest::thread_pool();
 	}
 
 	if (graphics::statusbar::available()) {
@@ -185,6 +195,13 @@ void kernel_main(const void* boot_info) {
 				"Status bar clock unavailable"
 			);
 		}
+	}
+
+	if constexpr (
+		config::FRAMEBUFFER_HAMMER !=
+		config::FramebufferHammerMode::Disabled
+	) {
+		selftest::framebuffer_hammer();
 	}
 
 	KLog(
