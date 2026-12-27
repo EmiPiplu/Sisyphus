@@ -8,6 +8,9 @@ namespace config {
     inline constexpr bool RUN_SMP_OUTPUT_TEST = false;
 	inline constexpr bool VERBOSE_SMP_STARTUP = false;
 
+	inline constexpr bool ENABLE_PS2_KEYBOARD = true;
+	inline constexpr bool PS2_PROBE_UNKNOWN_CONTROLLER = false;
+
 	inline constexpr unsigned AP_STARTUP_BATCH_SIZE = 8;
 	inline constexpr unsigned AP_TIMER_BATCH_SIZE = 4;
     inline constexpr unsigned LAPIC_TIMER_HZ = 100;

@@ -30,4 +30,6 @@ namespace selftest {
 	void smp_runtime();
 	void thread_pool();
 	void framebuffer_hammer();
+	void input();
+	void keyboard_layout();
 }

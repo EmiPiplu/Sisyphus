@@ -14,6 +14,41 @@
 #include <arch/x86_64/interrupts/apic.hpp>
 #include <arch/x86_64/smp/panic_smp.hpp>
 #include <kernel/sync/output_guard.hpp>
+#include <kernel/input/input.hpp>
+#include <drivers/input/ps2/keyboard.hpp>
+
+static void keyboard_probe_sink(
+    const drivers::ps2::Event& event
+) {
+    using drivers::ps2::Action;
+
+    const char* action = "Unknown";
+
+    switch (event.action) {
+        case Action::Press:
+            action = "Pressed";
+            break;
+
+        case Action::Release:
+            action = "Released";
+            break;
+
+        case Action::Repeat:
+            action = "Repeated";
+            break;
+
+        case Action::Pulse:
+            action = "Pulse";
+            break;
+    }
+
+    kernel::KLog(
+        kernel::LogLevel::Info,
+        "PS/2: %s key %02x",
+        action,
+        unsigned(event.usage)
+    );
+}
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -181,6 +216,67 @@ void kernel_main(const void* boot_info) {
 	if constexpr (config::RUN_SELF_TESTS) {
 		selftest::smp_runtime();
 		selftest::thread_pool();
+		selftest::input();
+		selftest::keyboard_layout();
+	}
+
+	KLog(
+		LogLevel::Ok,
+		"Input subsystem ready (%u event slots)",
+		static_cast<unsigned>(
+			kernel::input::QUEUE_CAPACITY
+		)
+	);
+
+	if constexpr (config::ENABLE_PS2_KEYBOARD) {
+
+		const auto result = drivers::ps2::start(
+			keyboard_probe_sink,
+			config::PS2_PROBE_UNKNOWN_CONTROLLER
+		);
+
+		switch (result.status) {
+
+			case drivers::ps2::Status::Ready:
+
+				KLog(
+					LogLevel::Ok,
+					"PS/2 keyboard initialised: %s",
+					result.detail
+				);
+
+				break;
+
+			case drivers::ps2::Status::NotPresent:
+
+				KLog(
+					LogLevel::Info,
+					"PS/2 skipped: %s",
+					result.detail
+				);
+
+				break;
+
+			case drivers::ps2::Status::Unsupported:
+
+				KLog(
+					LogLevel::Info,
+					"PS/2 unsupported: %s",
+					result.detail
+				);
+
+				break;
+
+			case drivers::ps2::Status::Failed:
+
+				KLog(
+					LogLevel::Warn,
+					"PS/2 initialisation failed: %s",
+					result.detail
+				);
+
+				break;
+		}
 	}
 
 	if (graphics::statusbar::available()) {
