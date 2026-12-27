@@ -68,4 +68,24 @@ namespace x86_64::ioapic {
 
 	const char* mask_ordinary(MaskReport& out);
 
+	// BSP only, IF clear.
+	//
+	// Claim a conventional physical-destination fixed
+	// interrupt route, leaving it masked.
+	const char* configure_fixed_masked(
+		uint32_t gsi,
+		uint8_t vector,
+		uint32_t destination,
+		bool active_low,
+		bool level_triggered
+	);
+
+	// BSP only, IF clear.
+	//
+	// Only operates on claimed fixed routes.
+	const char* set_fixed_mask(
+		uint32_t gsi,
+		bool masked
+	);
+
 }

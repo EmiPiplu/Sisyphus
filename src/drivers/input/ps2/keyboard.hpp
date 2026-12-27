@@ -1,10 +1,8 @@
 #pragma once
 
-#include "set2.hpp"
+#include <kernel/input/input.hpp>
 
 namespace drivers::ps2 {
-
-    using Sink = void (*)(const Event&);
 
     enum class Status : uint8_t {
         Ready,
@@ -16,11 +14,17 @@ namespace drivers::ps2 {
     struct Result {
         Status status;
         const char* detail;
+
+        kernel::input::DeviceId device =
+            kernel::input::INVALID_DEVICE;
     };
 
+    // BSP only, during kernel initialisation.
     Result start(
-        Sink sink,
-        bool allow_unknown_controller = false
+        bool allow_unknown_controller = false,
+        bool prefer_irq = true
     );
+
+    uint64_t interrupt_count();
 
 }

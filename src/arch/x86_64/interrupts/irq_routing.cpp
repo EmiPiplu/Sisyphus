@@ -126,4 +126,51 @@ namespace x86_64::irq_routing {
         return nullptr;
     }
 
+	static LegacyRoute isa_routes[16] {};
+
+	static const char* isa_errors[16] {};
+
+	static bool isa_ready = false;
+
+	void initialise_isa(
+		const boot::InterruptTopology& topology
+	) {
+		if (isa_ready) {
+			return;
+		}
+
+		for (uint8_t irq = 0; irq < 16; ++irq) {
+			isa_errors[irq] = resolve_isa(
+				topology,
+				irq,
+				isa_routes[irq]
+			);
+		}
+
+		isa_ready = true;
+	}
+
+	const char* isa_route(
+		uint8_t irq,
+		LegacyRoute& out
+	) {
+		out = {};
+
+		if (!isa_ready) {
+			return "ISA routing not initialised";
+		}
+
+		if (irq >= 16) {
+			return "Invalid ISA IRQ";
+		}
+
+		if (isa_errors[irq]) {
+			return isa_errors[irq];
+		}
+
+		out = isa_routes[irq];
+
+		return nullptr;
+	}
+
 }

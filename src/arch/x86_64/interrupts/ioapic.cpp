@@ -306,4 +306,232 @@ namespace x86_64::ioapic {
 		return true;
 	}
 
+	static constexpr uint32_t ROUTE_MASK =
+		1u << 16;
+
+	static constexpr uint32_t ROUTE_BUSY =
+		(1u << 12) |
+		(1u << 14);
+
+	static constexpr uint64_t ROUTE_FIELDS =
+		0xFF0000000001AFFFULL;
+
+	// Zero means unclaimed.
+	// Routes remain owned until reboot for now.
+	static uint64_t fixed_routes[MAX_CONTROLLERS][120] {};
+
+	const char* configure_fixed_masked(
+		uint32_t gsi,
+		uint8_t vector,
+		uint32_t destination,
+		bool active_low,
+		bool level_triggered
+	) {
+		if (!interrupts_disabled()) {
+			return
+				"I/O APIC configuration requires IF clear";
+		}
+
+		if (vector < 0x20 ||
+			vector == 0xFF ||
+			destination >= 0xFF) {
+
+			return
+				"Unsupported fixed-route destination or vector";
+		}
+
+		uint32_t pin = 0;
+
+		const auto* controller =
+			find_gsi(gsi, pin);
+
+		if (!controller) {
+			return "Unknown GSI";
+		}
+
+		auto& owned =
+			fixed_routes[
+				controller - controllers
+			][pin];
+
+		if (owned) {
+			return "GSI already claimed";
+		}
+
+		uint64_t before = 0;
+
+		if (!read_route(
+				*controller,
+				pin,
+				before
+			) ||
+			classify_route(before) !=
+				RouteKind::Ordinary ||
+			!(before & ROUTE_MASK) ||
+			(before & ROUTE_BUSY)) {
+
+			return
+				"GSI is not an idle masked ordinary route";
+		}
+
+		const uint32_t low =
+			uint32_t(vector) |
+			(active_low ? (1u << 13) : 0) |
+			(level_triggered ? (1u << 15) : 0) |
+			ROUTE_MASK;
+
+		const uint32_t high =
+			destination << 24;
+
+		const uint64_t expected =
+			(uint64_t(high) << 32) | low;
+
+		const uint8_t reg =
+			REG_REDIRECTION + 2 * pin;
+
+		// The inherited entry is already masked.
+		// Program its destination first.
+		write_register(
+			controller->virtual_base,
+			reg + 1,
+			high
+		);
+
+		write_register(
+			controller->virtual_base,
+			reg,
+			low
+		);
+
+		uint64_t actual = 0;
+
+		if (!read_route(
+				*controller,
+				pin,
+				actual
+			) ||
+			classify_route(actual) !=
+				RouteKind::Ordinary ||
+			(actual & ROUTE_FIELDS) != expected) {
+
+			// Best-effort isolation.
+			// Never deliberately activate a failed entry.
+			write_register(
+				controller->virtual_base,
+				reg,
+				low
+			);
+
+			return
+				"I/O APIC fixed route readback failed";
+		}
+
+		owned = expected;
+
+		return nullptr;
+	}
+
+	const char* set_fixed_mask(
+		uint32_t gsi,
+		bool masked
+	) {
+		if (!interrupts_disabled()) {
+			return
+				"I/O APIC mask change requires IF clear";
+		}
+
+		uint32_t pin = 0;
+
+		const auto* controller =
+			find_gsi(gsi, pin);
+
+		if (!controller) {
+			return "Unknown GSI";
+		}
+
+		const uint64_t owned =
+			fixed_routes[
+				controller - controllers
+			][pin];
+
+		if (!owned) {
+			return "GSI not claimed";
+		}
+
+		uint64_t actual = 0;
+
+		if (!read_route(
+				*controller,
+				pin,
+				actual
+			) ||
+			classify_route(actual) !=
+				RouteKind::Ordinary) {
+
+			return
+				"Could not inspect claimed route";
+		}
+
+		const uint8_t reg =
+			REG_REDIRECTION + 2 * pin;
+
+		if (masked) {
+
+			// Isolation is allowed even if an ordinary
+			// entry no longer matches its expected state.
+			write_register(
+				controller->virtual_base,
+				reg,
+				uint32_t(actual) | ROUTE_MASK
+			);
+
+			if (!read_route(
+					*controller,
+					pin,
+					actual
+				) ||
+				!(actual & ROUTE_MASK)) {
+
+				return
+					"I/O APIC mask readback failed";
+			}
+
+			return nullptr;
+		}
+
+		if ((actual &
+				(ROUTE_FIELDS &
+				~uint64_t(ROUTE_MASK))) !=
+
+			(owned & ~uint64_t(ROUTE_MASK))) {
+
+			return
+				"Claimed route configuration changed";
+		}
+
+		const uint64_t expected =
+			owned & ~uint64_t(ROUTE_MASK);
+
+		write_register(
+			controller->virtual_base,
+			reg,
+			uint32_t(expected)
+		);
+
+		if (!read_route(
+				*controller,
+				pin,
+				actual
+			) ||
+			classify_route(actual) !=
+				RouteKind::Ordinary ||
+			(actual & ROUTE_FIELDS) != expected) {
+
+			return
+				"I/O APIC unmask readback failed";
+		}
+
+		return nullptr;
+	}
+
 }

@@ -17,39 +17,6 @@
 #include <kernel/input/input.hpp>
 #include <drivers/input/ps2/keyboard.hpp>
 
-static void keyboard_probe_sink(
-    const drivers::ps2::Event& event
-) {
-    using drivers::ps2::Action;
-
-    const char* action = "Unknown";
-
-    switch (event.action) {
-        case Action::Press:
-            action = "Pressed";
-            break;
-
-        case Action::Release:
-            action = "Released";
-            break;
-
-        case Action::Repeat:
-            action = "Repeated";
-            break;
-
-        case Action::Pulse:
-            action = "Pulse";
-            break;
-    }
-
-    kernel::KLog(
-        kernel::LogLevel::Info,
-        "PS/2: %s key %02x",
-        action,
-        unsigned(event.usage)
-    );
-}
-
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
     serial::init();
@@ -231,8 +198,8 @@ void kernel_main(const void* boot_info) {
 	if constexpr (config::ENABLE_PS2_KEYBOARD) {
 
 		const auto result = drivers::ps2::start(
-			keyboard_probe_sink,
-			config::PS2_PROBE_UNKNOWN_CONTROLLER
+			config::PS2_PROBE_UNKNOWN_CONTROLLER,
+			config::PS2_USE_INTERRUPTS
 		);
 
 		switch (result.status) {
@@ -241,8 +208,9 @@ void kernel_main(const void* boot_info) {
 
 				KLog(
 					LogLevel::Ok,
-					"PS/2 keyboard initialised: %s",
-					result.detail
+					"PS/2 keyboard initialised: %s (device %u)",
+					result.detail,
+					unsigned(result.device)
 				);
 
 				break;
@@ -276,6 +244,24 @@ void kernel_main(const void* boot_info) {
 				);
 
 				break;
+		}
+	}
+
+	if constexpr (config::RUN_INPUT_DEMO) {
+		if (kernel::input::queue().statistics().keyboards != 0) {
+
+			if (selftest::start_input_demo()) {
+				KLog(
+					LogLevel::Ok,
+					"Keyboard input demo started"
+				);
+
+			} else {
+				KLog(
+					LogLevel::Warn,
+					"Could not start input demo"
+				);
+			}
 		}
 	}
 

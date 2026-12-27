@@ -32,4 +32,5 @@ namespace selftest {
 	void framebuffer_hammer();
 	void input();
 	void keyboard_layout();
+	bool start_input_demo();
 }

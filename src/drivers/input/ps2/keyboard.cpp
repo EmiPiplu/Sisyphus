@@ -1,5 +1,12 @@
 #include "keyboard.hpp"
-
+#include "set2.hpp"
+#include <arch/x86_64/interrupts/interrupt_guard.hpp>
+#include <arch/x86_64/interrupts/interrupts.hpp>
+#include <arch/x86_64/interrupts/vectors.hpp>
+#include <arch/x86_64/interrupts/apic.hpp>
+#include <arch/x86_64/interrupts/ioapic.hpp>
+#include <arch/x86_64/interrupts/irq_routing.hpp>
+#include <kernel/panic/panic.hpp>
 #include <arch/x86_64/io.hpp>
 #include <drivers/firmware/acpi/tables.hpp>
 #include <drivers/timers/hpet.hpp>
@@ -9,7 +16,12 @@
 namespace drivers::ps2 {
 
     namespace hpet = x86_64::hpet;
-    namespace sched = kernel::scheduler;
+	namespace sched = kernel::scheduler;
+	namespace input = kernel::input;
+	namespace ioapic = x86_64::ioapic;
+	namespace routing = x86_64::irq_routing;
+	namespace intr = x86_64::interrupts;
+	namespace apic = x86_64::apic;
 
     constexpr uint16_t DATA = 0x60;
     constexpr uint16_t STATUS = 0x64;
@@ -27,9 +39,24 @@ namespace drivers::ps2 {
 
     static Set2Decoder decoder {};
 
-    static Sink receiver = nullptr;
+    static input::DeviceId device =
+	    input::INVALID_DEVICE;
 
     static bool started = false;
+
+	static bool irq_enabled = false;
+
+	static uint64_t irq_count = 0;
+
+	constexpr uint8_t IRQ_VECTOR =
+		x86_64::vectors::PS2_KEYBOARD;
+
+	uint64_t interrupt_count() {
+		return __atomic_load_n(
+			&irq_count,
+			__ATOMIC_RELAXED
+		);
+	}
 
     static bool wait_status(
         uint8_t mask,
@@ -189,81 +216,241 @@ namespace drivers::ps2 {
         };
     }
 
-    static void poll_thread() {
-        for (;;) {
+    static void deliver(const Event& event) {
+		const auto key =
+			static_cast<input::Key>(event.usage);
 
-            // Bound the amount of work performed
-            // during a single polling iteration.
-            for (
-                unsigned i = 0;
-                i < 32;
-                ++i
-            ) {
-                const uint8_t status =
-                    x86_64::in8(STATUS);
+		auto& queue = input::queue();
 
-                if (status == 0xFF ||
-                    !(status & OBF)) {
+		switch (event.action) {
+			case Action::Press:
+				queue.submit_key(
+					device,
+					key,
+					input::KeyAction::Press
+				);
+				break;
 
-                    break;
-                }
+			case Action::Release:
+				queue.submit_key(
+					device,
+					key,
+					input::KeyAction::Release
+				);
+				break;
 
-                const uint8_t byte =
-                    x86_64::in8(DATA);
+			case Action::Repeat:
+				queue.submit_key(
+					device,
+					key,
+					input::KeyAction::Repeat
+				);
+				break;
 
-                if (status & BAD_DATA) {
-                    decoder.reset_prefix();
-                    continue;
-                }
+			case Action::Pulse:
+				queue.submit_key(
+					device,
+					key,
+					input::KeyAction::Press
+				);
 
-                Event event {};
+				queue.submit_key(
+					device,
+					key,
+					input::KeyAction::Release
+				);
+				break;
+		}
+	}
 
-                if (!decoder.feed(byte, event)) {
-                    continue;
-                }
+	static void receive_bytes() {
+		for (
+			unsigned i = 0;
+			i < 32;
+			++i
+		) {
+			const uint8_t status =
+				x86_64::in8(STATUS);
 
-                if (event.action == Action::Pulse) {
-                    receiver({
-                        event.usage,
-                        Action::Press
-                    });
+			if (status == 0xFF ||
+				!(status & OBF)) {
 
-                    receiver({
-                        event.usage,
-                        Action::Release
-                    });
+				break;
+			}
 
-                } else {
-                    receiver(event);
-                }
-            }
+			const uint8_t byte =
+				x86_64::in8(DATA);
 
-            if (!sched::sleep_for_ns(
-                    10'000'000
-                )) {
+			if (status & BAD_DATA) {
+				decoder.reset_prefix();
+				continue;
+			}
 
-                (void)command(0xAD);
+			Event event {};
 
-                kernel::KLog(
-                    kernel::LogLevel::Warn,
-                    "PS/2 polling stopped"
-                );
+			if (decoder.feed(byte, event)) {
+				deliver(event);
+			}
+		}
+	}
 
-                return;
-            }
-        }
-    }
+	static void poll_thread() {
+		if (device == input::INVALID_DEVICE) {
+			return;
+		}
 
-    Result start(
-        Sink sink,
-        bool allow_unknown_controller
-    ) {
-        if (started || !sink) {
-            return {
-                Status::Failed,
-                "Invalid start request"
-            };
-        }
+		for (;;) {
+			receive_bytes();
+
+			if (!sched::sleep_for_ns(
+					10'000'000
+				)) {
+
+				(void)command(0xAD);
+
+				kernel::KLog(
+					kernel::LogLevel::Warn,
+					"PS/2 polling stopped"
+				);
+
+				return;
+			}
+		}
+	}
+
+	static bool irq_begin(uint8_t vector) {
+		return vector == IRQ_VECTOR &&
+			apic::in_service(vector);
+	}
+
+	static void irq_handler(
+		const x86_64::ExceptionFrame&
+	) {
+		if (irq_enabled) {
+			receive_bytes();
+		}
+	}
+
+	static void irq_end(uint8_t) {
+		if (!apic::end_of_interrupt()) {
+			kernel::panic(
+				"PS/2 interrupt EOI failed"
+			);
+		}
+
+		__atomic_add_fetch(
+			&irq_count,
+			1,
+			__ATOMIC_RELAXED
+		);
+	}
+
+	// Scanning disabled, controller IRQ bits clear,
+	// executing on the BSP with IF clear.
+	//
+	// true:
+	//   IRQ setup succeeded, or polling fallback is safe.
+	//
+	// false:
+	//   Could not restore the controller safely.
+	static bool prepare_irq(
+		uint8_t config,
+		routing::LegacyRoute& route,
+		const char*& fallback
+	) {
+		fallback = routing::isa_route(
+			1,
+			route
+		);
+
+		if (fallback) {
+			return true;
+		}
+
+		// Install the handler before any possibility
+		// of interrupt delivery.
+		if (!intr::install(
+				IRQ_VECTOR,
+				irq_handler,
+				{
+					irq_begin,
+					irq_end
+				}
+			)) {
+
+			fallback =
+				"PS/2 interrupt vector unavailable";
+
+			return true;
+		}
+
+		fallback =
+			ioapic::configure_fixed_masked(
+				route.gsi,
+				IRQ_VECTOR,
+				apic::initial_id(),
+				route.active_low,
+				route.level_triggered
+			);
+
+		if (fallback) {
+			return true;
+		}
+
+		fallback = ioapic::set_fixed_mask(
+			route.gsi,
+			false
+		);
+
+		if (!fallback) {
+			uint8_t actual = 0;
+
+			if (!write_config(config | 1u) ||
+				!read_config(actual) ||
+				(actual & IRQ_AND_TRANSLATION) != 1u ||
+				(actual & (1u << 4))) {
+
+				fallback =
+					"i8042 IRQ1 enable/readback failed";
+			}
+		}
+
+		if (!fallback) {
+			return true;
+		}
+
+		const char* mask_error =
+			ioapic::set_fixed_mask(
+				route.gsi,
+				true
+			);
+
+		uint8_t actual = 0;
+
+		const bool quiet =
+			write_config(
+				config & ~IRQ_AND_TRANSLATION
+			) &&
+			read_config(actual) &&
+			!(actual &
+				(IRQ_AND_TRANSLATION |
+				(1u << 4)));
+
+		// Keep the installed ISR: an interrupt might
+		// already be pending in the local APIC.
+		return !mask_error && quiet;
+	}
+
+	Result start(
+		bool allow_unknown_controller,
+		bool prefer_irq
+	) {
+		if (started) {
+			return {
+				Status::Failed,
+				"Keyboard already started"
+			};
+		}
 
         // Check whether ACPI advertises an i8042.
         acpi::Table fadt {};
@@ -367,31 +554,145 @@ namespace drivers::ps2 {
             );
         }
 
-        // Enable normal keyboard scanning.
-        if (!keyboard_command(0xF4)) {
-            return fail(
-                "Enable scanning failed"
+               routing::LegacyRoute route {};
+
+        const char* fallback = nullptr;
+
+        bool interrupt_mode = false;
+
+        uint8_t runtime_config = 0;
+
+        {
+            x86_64::InterruptGuard irq;
+
+            if (input::queue().statistics().keyboards >=
+                input::MAX_KEYBOARDS) {
+
+                return fail(
+                    "Keyboard registry full"
+                );
+            }
+
+            // Read the configuration with the first
+            // port enabled and keyboard scanning off.
+            if (!read_config(runtime_config) ||
+                (runtime_config &
+                    (IRQ_AND_TRANSLATION |
+                     (1u << 4)))) {
+
+                return fail(
+                    "Runtime keyboard configuration invalid"
+                );
+            }
+
+            if (prefer_irq) {
+                if (!prepare_irq(
+                        runtime_config,
+                        route,
+                        fallback
+                    )) {
+
+                    return fail(
+                        "Could not restore polling configuration"
+                    );
+                }
+
+                interrupt_mode =
+                    fallback == nullptr;
+            }
+
+            // IF must remain clear while we read
+            // the F4 acknowledgement.
+
+            auto abort_start =
+                [&](const char* reason) -> Result {
+
+                    if (interrupt_mode) {
+                        const char* mask_error =
+                            ioapic::set_fixed_mask(
+                                route.gsi,
+                                true
+                            );
+
+                        (void)command(0xAD);
+
+                        const bool quiet =
+                            write_config(
+                                (runtime_config &
+                                 ~IRQ_AND_TRANSLATION) |
+                                (1u << 4)
+                            );
+
+                        if (mask_error || !quiet) {
+                            return {
+                                Status::Failed,
+                                "PS/2 interrupt cleanup incomplete"
+                            };
+                        }
+                    }
+
+                    return fail(reason);
+                };
+
+            if (!keyboard_command(0xF4)) {
+                return abort_start(
+                    "Enable scanning failed"
+                );
+            }
+
+            // Only create the polling thread if
+            // we aren't using hardware interrupts.
+            if (!interrupt_mode &&
+                sched::create(poll_thread) ==
+                    sched::INVALID_THREAD) {
+
+                return abort_start(
+                    "Could not create polling thread"
+                );
+            }
+
+            device =
+                input::queue().register_keyboard();
+
+            if (device == input::INVALID_DEVICE) {
+                return abort_start(
+                    "Could not register keyboard"
+                );
+            }
+
+            irq_enabled = interrupt_mode;
+
+            started = true;
+        }
+
+        if (fallback) {
+            kernel::KLog(
+                kernel::LogLevel::Warn,
+                "PS/2 IRQ1 unavailable: %s; using polling",
+                fallback
             );
         }
 
-        receiver = sink;
-
-        // create() pins the thread to the BSP.
-        if (sched::create(poll_thread)
-                == sched::INVALID_THREAD) {
-
-            receiver = nullptr;
-
-            return fail(
-                "Could not create polling thread"
+        if (interrupt_mode) {
+            kernel::KLog(
+                kernel::LogLevel::Ok,
+                "PS/2 IRQ1: GSI %u -> vector %02x, APIC %u (%s/%s)",
+                route.gsi,
+                unsigned(IRQ_VECTOR),
+                apic::initial_id(),
+                route.active_low ? "low" : "high",
+                route.level_triggered ? "level" : "edge"
             );
         }
-
-        started = true;
 
         return {
             Status::Ready,
-            "Scan-code set 2, polling"
+
+            interrupt_mode
+                ? "Scan-code set 2, interrupts"
+                : "Scan-code set 2, polling",
+
+            device
         };
     }
 

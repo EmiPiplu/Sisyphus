@@ -580,17 +580,18 @@ void platform(const boot::BootSnapshot& snapshot) {
         mask_report.preserved
     );
 
-    uint32_t candidates = 0;
+	x86_64::irq_routing::initialise_isa(topology);
+
+	uint32_t candidates = 0;
 
     for (unsigned irq = 0; irq < 16; ++irq) {
         x86_64::irq_routing::LegacyRoute route {};
 
         const char* route_error =
-            x86_64::irq_routing::resolve_isa(
-                topology,
-                irq,
-                route
-            );
+			x86_64::irq_routing::isa_route(
+				irq,
+				route
+			);
 
         if (route_error) {
             KLog(
