@@ -16,6 +16,7 @@
 #include <kernel/sync/output_guard.hpp>
 #include <kernel/input/input.hpp>
 #include <drivers/input/ps2/keyboard.hpp>
+#include <kernel/shell/shell.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -284,6 +285,20 @@ void kernel_main(const void* boot_info) {
 		config::FramebufferHammerMode::Disabled
 	) {
 		selftest::framebuffer_hammer();
+	}
+
+	if constexpr (config::RUN_KERNEL_SHELL) {
+		if (kernel::shell::start()) {
+			KLog(
+				LogLevel::Ok,
+				"Kernel shell thread started"
+			);
+		} else {
+			KLog(
+				LogLevel::Warn,
+				"Kernel shell failed to start"
+			);
+		}
 	}
 
 	KLog(

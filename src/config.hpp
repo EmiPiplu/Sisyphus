@@ -9,7 +9,8 @@ namespace config {
 	inline constexpr bool VERBOSE_SMP_STARTUP = false;
 	inline constexpr bool ENABLE_PS2_KEYBOARD = true;
 	inline constexpr bool PS2_PROBE_UNKNOWN_CONTROLLER = false;
-	inline constexpr bool RUN_INPUT_DEMO = true;
+	inline constexpr bool RUN_INPUT_DEMO = false;
+	inline constexpr bool RUN_KERNEL_SHELL = true;
 	inline constexpr bool PS2_USE_INTERRUPTS = true;
 
 	inline constexpr unsigned AP_STARTUP_BATCH_SIZE = 8;
