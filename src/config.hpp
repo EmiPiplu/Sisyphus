@@ -12,7 +12,10 @@ namespace config {
 	inline constexpr bool RUN_INPUT_DEMO = false;
 	inline constexpr bool RUN_KERNEL_SHELL = true;
 	inline constexpr bool PS2_USE_INTERRUPTS = true;
-
+	inline constexpr bool PROBE_XHCI = true;
+	
+	
+	
 	inline constexpr unsigned AP_STARTUP_BATCH_SIZE = 8;
 	inline constexpr unsigned AP_TIMER_BATCH_SIZE = 4;
     inline constexpr unsigned LAPIC_TIMER_HZ = 100;

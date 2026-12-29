@@ -32,4 +32,6 @@ namespace acpi {
         Table& out
     );
 
+	bool find_dsdt(Table& out);
+
 }

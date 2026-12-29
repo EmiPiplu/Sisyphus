@@ -332,4 +332,39 @@ namespace acpi {
         return false;
     }
 
+	bool find_dsdt(Table& out) {
+		Table fadt {};
+
+		if (!find_table("FACP", fadt) ||
+			fadt.length < 44) {
+
+			return false;
+		}
+
+		uint64_t address =
+			boot::read_u32(fadt.bytes + 40);
+
+		// Prefer the extended 64-bit DSDT address.
+		if (fadt.length >= 148) {
+			const uint64_t extended =
+				boot::read_u64(fadt.bytes + 140);
+
+			if (extended) {
+				address = extended;
+			}
+		}
+
+		Table table {};
+
+		if (!read_table(address, table) ||
+			!matches(table.bytes, "DSDT", 4)) {
+
+			return false;
+		}
+
+		out = table;
+
+		return true;
+	}
+
 }

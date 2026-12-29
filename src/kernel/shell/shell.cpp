@@ -13,6 +13,8 @@
 #include <memory/physical.hpp>
 #include <arch/x86_64/smp/smp.hpp>
 
+#include <kernel/power/power.hpp>
+
 #include <graphics/console_raw.hpp>
 #include <drivers/serial/serial.hpp>
 #include <lib/printf.hpp>
@@ -47,6 +49,8 @@ namespace kernel::shell {
     static void command_mem(const char*);
     static void command_cpus(const char*);
     static void command_input(const char*);
+	static void command_reboot(const char*);
+	static void command_shutdown(const char*);
 
     static constexpr Command commands[] = {
         {
@@ -94,6 +98,16 @@ namespace kernel::shell {
             "Show input queue statistics",
             command_input
         },
+		{
+			"reboot",
+			"Restart the machine",
+			command_reboot
+		},
+		{
+			"shutdown",
+			"Power off the machine",
+			command_shutdown
+		},
     };
 
     static bool equals(
@@ -260,6 +274,34 @@ namespace kernel::shell {
             )
         );
     }
+
+	static void command_reboot(const char* args) {
+		if (*args) {
+			printf("Usage: reboot\n");
+			return;
+		}
+
+		if (const char* error = power::reboot()) {
+			printf(
+				"Reboot unavailable: %s\n",
+				error
+			);
+		}
+	}
+
+	static void command_shutdown(const char* args) {
+		if (*args) {
+			printf("Usage: shutdown\n");
+			return;
+		}
+
+		if (const char* error = power::shutdown()) {
+			printf(
+				"Shutdown unavailable: %s\n",
+				error
+			);
+		}
+	}
 
     // ----------------------------------------
     // Command dispatch

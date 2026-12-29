@@ -47,7 +47,12 @@ void kernel_main(const void* boot_info) {
 	kernel::init::tsc();
 	kernel::init::clocksource();
 	kernel::init::rtc();
-    kernel::init::smp_paging();
+
+	if constexpr (config::PROBE_XHCI) {
+		kernel::init::usb(snapshot);
+	}
+
+	kernel::init::smp_paging();
 
     if (!kernel::scheduler::initialise()) {
         kernel::panic(

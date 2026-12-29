@@ -20,4 +20,5 @@ namespace kernel::init {
 	void smp_paging();
 	void smp_startup();
 	void ap_preemption();
+	void usb(const boot::BootSnapshot& snapshot);
 }
