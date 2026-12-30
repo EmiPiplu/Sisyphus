@@ -3,6 +3,7 @@
 #include <drivers/firmware/acpi/tables.hpp>
 #include <boot/sentinel/boot_protocol.hpp>
 #include <arch/x86_64/paging/paging.hpp>
+#include <config.hpp>
 
 namespace drivers::iommu::amd {
 
@@ -272,11 +273,57 @@ namespace drivers::iommu::amd {
         return false;
     }
 
+	    static bool hypervisor_present() {
+        uint32_t eax = 1;
+        uint32_t ebx;
+        uint32_t ecx = 0;
+        uint32_t edx;
+
+        asm volatile(
+            "cpuid"
+            : "+a"(eax), "=b"(ebx),
+              "+c"(ecx), "=d"(edx)
+        );
+
+        return (ecx & (1u << 31)) != 0;
+    }
+
+    static bool qemu_fixed_mmio_candidate(
+        const AmdUnit& unit,
+        uint32_t pci_id,
+        uint32_t low,
+        uint32_t high
+    ) {
+        if (!config::QEMU_AMDVI_FIXED_MMIO ||
+            !hypervisor_present()) {
+            return false;
+        }
+
+        if (pci_id != 0x00001022u ||
+            unit.ivhd_type != 0x10 ||
+            unit.mmio_physical != 0xfed80000ull ||
+            unit.mmio_decode_enabled ||
+            ((unit.pci_capability >> 19) & 31u) != 0 ||
+            !(unit.pci_capability & (1u << 27))) {
+            return false;
+        }
+
+        // Old QEMU encoded the address in 16-bit halves.
+        // Accept only that exact encoding or the corrected one.
+        return (low == 0 && high == 0xfed8u) ||
+               (low == 0xfed80000u && high == 0);
+    }
+
     const char* inspect(
         const boot::BootSnapshot& snapshot,
         const acpi::Table* mcfg,
         AmdUnit& unit
     ) {
+        unit.register_access_verified = false;
+        unit.qemu_fixed_mmio_quirk = false;
+        unit.translation = TranslationState::Unknown;
+        unit.hardware_efr_valid = false;
+
         uint64_t cfg = 0;
 
         if (!map_pci_function(
@@ -285,14 +332,14 @@ namespace drivers::iommu::amd {
                 unit,
                 cfg
             )) {
-
             return "PCI configuration space unavailable";
         }
 
-        if ((read32(cfg, 0) & 0xffff) != 0x1022 ||
+        const uint32_t pci_id = read32(cfg, 0);
+
+        if ((pci_id & 0xffff) != 0x1022 ||
             (read32(cfg, 8) >> 8) != 0x080600 ||
             ((read32(cfg, 0x0c) >> 16) & 0x7f) != 0) {
-
             return "IVHD does not identify an AMD IOMMU function";
         }
 
@@ -305,31 +352,50 @@ namespace drivers::iommu::amd {
         const uint32_t low = read32(cfg, cap + 4);
         const uint32_t high = read32(cfg, cap + 8);
 
-        const uint64_t base =
-            (uint64_t(high) << 32) |
-            (low & 0xffffc000u);
-
         unit.pci_verified = true;
         unit.pci_capability = read32(cfg, cap);
         unit.mmio_decode_enabled = (low & 1u) != 0;
 
-        if (!unit.mmio_decode_enabled) {
-            return "MMIO decoding not enabled";
-        }
+        unit.pci_mmio_base =
+            (uint64_t(high) << 32) |
+            (low & 0xffffc000u);
 
-        if (base != unit.mmio_physical) {
-            return "PCI and IVRS MMIO addresses disagree";
+        const bool quirk = qemu_fixed_mmio_candidate(
+            unit, pci_id, low, high
+        );
+
+        if (!quirk) {
+            if (!unit.mmio_decode_enabled) {
+                return "MMIO decoding not enabled";
+            }
+
+            if (unit.pci_mmio_base != unit.mmio_physical) {
+                return "PCI and IVRS MMIO addresses disagree";
+            }
         }
 
         uint64_t mapped = 0;
 
         if (!x86_64::paging::map_mmio_page(
                 snapshot,
-                base,
+                unit.mmio_physical,
                 mapped
             )) {
-
             return "IOMMU MMIO mapping rejected";
+        }
+
+        if (unit.pci_capability & (1u << 27)) {
+            unit.hardware_efr = read64(mapped, 0x30);
+
+            if (unit.hardware_efr == UINT64_MAX) {
+                return "IOMMU feature register unavailable";
+            }
+
+            if (quirk && unit.hardware_efr != 0x29d3ull) {
+                return "QEMU IOMMU feature signature mismatch";
+            }
+
+            unit.hardware_efr_valid = true;
         }
 
         unit.control = read64(mapped, 0x18);
@@ -342,12 +408,8 @@ namespace drivers::iommu::amd {
             ? TranslationState::Enabled
             : TranslationState::Disabled;
 
-        if (unit.pci_capability & (1u << 27)) {
-            unit.hardware_efr = read64(mapped, 0x30);
-
-            unit.hardware_efr_valid =
-                unit.hardware_efr != UINT64_MAX;
-        }
+        unit.qemu_fixed_mmio_quirk = quirk;
+        unit.register_access_verified = true;
 
         return nullptr;
     }

@@ -78,6 +78,10 @@ namespace drivers::iommu {
         bool pci_verified;
         uint32_t pci_capability;
         bool mmio_decode_enabled;
+        uint64_t pci_mmio_base;
+
+        bool register_access_verified;
+        bool qemu_fixed_mmio_quirk;
 
         uint64_t control;
 

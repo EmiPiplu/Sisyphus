@@ -18,6 +18,7 @@
 #include <drivers/input/ps2/keyboard.hpp>
 #include <kernel/shell/shell.hpp>
 #include <drivers/iommu/iommu.hpp>
+#include <memory/dma.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -50,6 +51,8 @@ void kernel_main(const void* boot_info) {
 	kernel::init::rtc();
 
 	drivers::iommu::discover(snapshot);
+
+	memory::dma::initialise();
 
 	kernel::init::usb(snapshot);
 	kernel::init::smp_paging();

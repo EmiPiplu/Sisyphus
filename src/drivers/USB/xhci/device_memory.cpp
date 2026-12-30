@@ -14,31 +14,31 @@ namespace drivers::usb::xhci {
         storage[MAX_CONTROLLERS] {};
 
     static bool release_unpublished(
-		DeviceMemory& m
-	) {
-		bool ok = release_unpublished_rings(
-			m.rings
-		);
+        DeviceMemory& m
+    ) {
+        bool ok = release_unpublished_rings(
+            m.rings
+        );
 
-		for (unsigned i = 0;
-			i < m.scratchpad_count;
-			++i) {
+        for (unsigned i = 0;
+             i < m.scratchpad_count;
+             ++i) {
 
-			ok &= memory::dma::release_page(
-				m.scratchpads[i]
-			);
-		}
+            ok &= memory::dma::release_page(
+                m.scratchpads[i]
+            );
+        }
 
-		ok &= memory::dma::release_page(
-			m.scratchpad_array
-		);
+        ok &= memory::dma::release_page(
+            m.scratchpad_array
+        );
 
-		ok &= memory::dma::release_page(
-			m.dcbaa
-		);
+        ok &= memory::dma::release_page(
+            m.dcbaa
+        );
 
-		return ok;
-	}
+        return ok;
+    }
 
     static bool prepare_one(
         unsigned index,
@@ -47,8 +47,6 @@ namespace drivers::usb::xhci {
     ) {
         auto& m = storage[index];
 
-        // Only prepare memory for controllers
-        // which were successfully reset.
         if (reset.state != ResetState::Ready
             || !(reset.page_size_mask & 1u)
             || !c.max_slots
@@ -70,16 +68,44 @@ namespace drivers::usb::xhci {
         m.slots = c.max_slots;
         m.scratchpad_count = c.scratchpads;
 
-        const uint64_t limit =
-            c.dma64
-                ? memory::dma::LIMIT_64BIT
-                : memory::dma::LIMIT_32BIT;
+        const auto& a = c.function.address;
+
+        const uint16_t rid = uint16_t(
+            (uint16_t(a.bus) << 8) |
+            (uint16_t(a.device) << 3) |
+            uint16_t(a.function)
+        );
+
+        m.dma = memory::dma::attach(
+            {a.segment, rid},
+            c.dma64 ? 64u : 32u
+        );
+
+        if (!m.dma.ready()) {
+            m.state = MemoryState::Skipped;
+
+            KLog(
+                LogLevel::Warn,
+                "xHCI %u: DMA unavailable: %s",
+                index,
+                m.dma.detail()
+            );
+
+            return false;
+        }
+
+        KLog(
+            LogLevel::Info,
+            "xHCI %u: DMA backend: %s",
+            index,
+            m.dma.detail()
+        );
 
         // Allocate the Device Context Base
         // Address Array.
         bool ok = memory::dma::allocate_page(
             m.dcbaa,
-            limit
+            m.dma
         );
 
         // Allocate scratchpad structures only
@@ -88,95 +114,100 @@ namespace drivers::usb::xhci {
 
             ok = memory::dma::allocate_page(
                 m.scratchpad_array,
-                limit
+                m.dma
             );
 
             for (unsigned i = 0;
-                ok && i < m.scratchpad_count;
-                ++i) {
+                 ok && i < m.scratchpad_count;
+                 ++i) {
 
                 ok = memory::dma::allocate_page(
                     m.scratchpads[i],
-                    limit
+                    m.dma
                 );
             }
         }
 
         if (ok) {
-			ok = prepare_ring_memory(
-				m.rings,
-				limit
-			);
-		}
+            ok = prepare_ring_memory(
+                m.rings,
+                m.dma
+            );
+        }
 
-		if (!ok) {
-			m.state = MemoryState::Failed;
+        if (!ok) {
+            m.state = MemoryState::Failed;
 
-			const bool reclaimed =
-				release_unpublished(m);
+            const bool reclaimed =
+                release_unpublished(m);
 
-			KLog(
-				LogLevel::Warn,
-				"xHCI %u: DMA preparation failed; cleanup=%s",
-				index,
-				reclaimed ? "OK" : "INCOMPLETE"
-			);
+            KLog(
+                LogLevel::Warn,
+                "xHCI %u: DMA preparation failed; cleanup=%s",
+                index,
+                reclaimed ? "OK" : "INCOMPLETE"
+            );
 
-			return false;
-		}
+            return false;
+        }
 
         m.state = MemoryState::Prepared;
 
         KLog(
             LogLevel::Info,
-            "xHCI %u: DCBAA phys=%016llx, entries=%u",
+            "xHCI %u: DCBAA DMA=%016llx, entries=%u",
             index,
-            (unsigned long long)m.dcbaa.physical,
+            (unsigned long long)
+                m.dcbaa.device_address(),
             unsigned(m.slots) + 1
         );
 
         KLog(
             LogLevel::Info,
-            "  Scratchpads=%u array phys=%016llx",
+            "  Scratchpads=%u array DMA=%016llx",
             unsigned(m.scratchpad_count),
             (unsigned long long)
-                m.scratchpad_array.physical
+                m.scratchpad_array.device_address()
         );
 
-		KLog(
-			LogLevel::Info,
-			"  Command=%016llx Event=%016llx ERST=%016llx",
-			(unsigned long long)m.rings.command.physical,
-			(unsigned long long)m.rings.event.physical,
-			(unsigned long long)m.rings.erst.physical
-		);
+        KLog(
+            LogLevel::Info,
+            "  Command=%016llx Event=%016llx ERST=%016llx",
 
-		KLog(
-			LogLevel::Ok,
-			"  Ring layout verified: CMD=%u EVT=%u",
-			unsigned(COMMAND_LINK_INDEX),
-			unsigned(TRBS_PER_PAGE)
-		);
+            (unsigned long long)
+                m.rings.command.device_address(),
 
-		KLog(
-			LogLevel::Ok,
-			"  %u pages reserved; DMA pointers unpublished",
-			4u
-				+ unsigned(m.scratchpad_count)
-				+ (m.scratchpad_count ? 1u : 0u)
-		);
+            (unsigned long long)
+                m.rings.event.device_address(),
 
-		return true;
+            (unsigned long long)
+                m.rings.erst.device_address()
+        );
 
+        KLog(
+            LogLevel::Ok,
+            "  Ring layout verified: CMD=%u EVT=%u",
+            unsigned(COMMAND_LINK_INDEX),
+            unsigned(TRBS_PER_PAGE)
+        );
+
+        KLog(
+            LogLevel::Ok,
+            "  %u pages reserved; DMA pointers unpublished",
+            4u
+                + unsigned(m.scratchpad_count)
+                + (m.scratchpad_count ? 1u : 0u)
+        );
+
+        return true;
     }
 
     void prepare_device_memory() {
-
         if (!memory::dma::self_test()) {
 
             KLog(
                 LogLevel::Warn,
-                "DMA page self-test FAILED; xHCI memory skipped"
+                "DMA backing self-test FAILED; xHCI memory skipped"
             );
 
             return;
@@ -184,7 +215,7 @@ namespace drivers::usb::xhci {
 
         KLog(
             LogLevel::Ok,
-            "DMA page self-test PASSED"
+            "DMA backing self-test PASSED"
         );
 
         unsigned prepared = 0;
@@ -192,8 +223,8 @@ namespace drivers::usb::xhci {
         const unsigned total = count();
 
         for (unsigned i = 0;
-            i < total && i < MAX_CONTROLLERS;
-            ++i) {
+             i < total && i < MAX_CONTROLLERS;
+             ++i) {
 
             if (storage[i].state ==
                 MemoryState::Prepared) {
@@ -237,16 +268,16 @@ namespace drivers::usb::xhci {
         );
     }
 
-	DeviceMemory* device_memory_at(
-		unsigned index
-	) {
-		if (index >= count()
-			|| index >= MAX_CONTROLLERS) {
+    DeviceMemory* device_memory_at(
+        unsigned index
+    ) {
+        if (index >= count()
+            || index >= MAX_CONTROLLERS) {
 
-			return nullptr;
-		}
+            return nullptr;
+        }
 
-		return &storage[index];
-	}
+        return &storage[index];
+    }
 
 }

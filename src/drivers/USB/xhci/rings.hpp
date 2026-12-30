@@ -41,10 +41,10 @@ namespace drivers::usb::xhci {
         bool prepared = false;
     };
 
-    bool prepare_ring_memory(
-        RingMemory& rings,
-        uint64_t exclusive_limit
-    );
+	bool prepare_ring_memory(
+		RingMemory& rings,
+		const memory::dma::Device& device
+	);
 
     bool release_unpublished_rings(
         RingMemory& rings

@@ -12,6 +12,9 @@ namespace config {
 	inline constexpr bool RUN_INPUT_DEMO = false;
 	inline constexpr bool RUN_KERNEL_SHELL = true;
 	inline constexpr bool PS2_USE_INTERRUPTS = true;
+
+	// Only enable in a trusted QEMU development build.
+    inline constexpr bool QEMU_AMDVI_FIXED_MMIO = true;
 	
 	
 	

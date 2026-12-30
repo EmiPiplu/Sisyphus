@@ -30,6 +30,8 @@ namespace drivers::usb::xhci {
 
 		uint16_t scratchpad_count = 0;
 
+		memory::dma::Device dma;
+
 		memory::dma::Page dcbaa;
 
 		memory::dma::Page scratchpad_array;

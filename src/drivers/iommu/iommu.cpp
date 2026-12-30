@@ -137,6 +137,26 @@ namespace drivers::iommu {
             );
         }
 
+		if (u.pci_verified) {
+            KLog(
+                LogLevel::Info,
+                "  PCI base=%016llx register access=%s",
+                static_cast<unsigned long long>(
+                    u.pci_mmio_base
+                ),
+                u.register_access_verified
+                    ? "verified"
+                    : "unknown"
+            );
+        }
+
+        if (u.qemu_fixed_mmio_quirk) {
+            KLog(
+                LogLevel::Warn,
+                "  QEMU fixed-MMIO compatibility profile active"
+            );
+        }
+
         if (error) {
             KLog(
                 LogLevel::Warn,

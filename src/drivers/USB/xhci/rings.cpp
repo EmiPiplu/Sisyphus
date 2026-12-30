@@ -12,12 +12,12 @@ namespace drivers::usb::xhci {
 
     bool prepare_ring_memory(
         RingMemory& r,
-        uint64_t limit
+        const memory::dma::Device& device
     ) {
         // Prevent accidental double allocation.
-        if (r.command.physical
-            || r.event.physical
-            || r.erst.physical) {
+        if (r.command.allocated()
+            || r.event.allocated()
+            || r.erst.allocated()) {
 
             return false;
         }
@@ -25,13 +25,16 @@ namespace drivers::usb::xhci {
         // The caller handles rollback if any
         // part of preparation fails.
         if (!memory::dma::allocate_page(
-                r.command, limit
+                r.command,
+                device
             )
             || !memory::dma::allocate_page(
-                r.event, limit
+                r.event,
+                device
             )
             || !memory::dma::allocate_page(
-                r.erst, limit
+                r.erst,
+                device
             )) {
 
             return false;
@@ -64,8 +67,8 @@ namespace drivers::usb::xhci {
 
         // Validate all unused command TRBs.
         for (unsigned i = 0;
-            i < COMMAND_LINK_INDEX;
-            ++i) {
+             i < COMMAND_LINK_INDEX;
+             ++i) {
 
             if (!empty_trb(command[i])) {
                 return false;
@@ -74,8 +77,8 @@ namespace drivers::usb::xhci {
 
         // Validate the entire empty event ring.
         for (unsigned i = 0;
-            i < TRBS_PER_PAGE;
-            ++i) {
+             i < TRBS_PER_PAGE;
+             ++i) {
 
             if (!empty_trb(event[i])) {
                 return false;
