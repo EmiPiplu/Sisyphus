@@ -4,6 +4,9 @@
 #include <drivers/usb/xhci/xhci.hpp>
 
 #include <kernel/log/log.hpp>
+#include <config.hpp>
+#include <drivers/usb/xhci/extended.hpp>
+#include <drivers/usb/xhci/reset.hpp>
 
 namespace kernel::init {
 
@@ -23,6 +26,10 @@ namespace kernel::init {
             drivers::usb::xhci::discover(
                 snapshot
             );
+
+		drivers::usb::xhci::inspect_extended_capabilities();
+
+		drivers::usb::xhci::reset_discovered_controllers();
 
         KLog(
             LogLevel::Info,
@@ -47,6 +54,8 @@ namespace kernel::init {
             unsigned(r.inspected),
             unsigned(r.found)
         );
+
+
     }
 
 }
