@@ -14,13 +14,18 @@ namespace drivers::usb::xhci {
         memory::physical::PAGE_SIZE
         / sizeof(uint64_t);
 
-	enum class MemoryState : uint8_t {
-		NotAttempted,
-		Skipped,
-		Failed,
-		Prepared,
-		Published
-	};
+	    enum class MemoryState : uint8_t {
+			NotAttempted,
+			Skipped,
+			Failed,
+			Prepared,
+			PublicationFailed,
+			Published,
+			Testing,
+			TestedHalted,
+			TestFailed,
+			HaltUnverified
+		};
 
     struct DeviceMemory {
 		MemoryState state =
@@ -40,6 +45,8 @@ namespace drivers::usb::xhci {
 			scratchpads[MAX_SCRATCHPADS];
 
 		RingMemory rings;
+
+        uint64_t interrupter0_virtual = 0;
 	};
 
     void prepare_device_memory();

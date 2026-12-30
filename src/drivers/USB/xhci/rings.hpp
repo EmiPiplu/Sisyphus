@@ -28,18 +28,20 @@ namespace drivers::usb::xhci {
 
     struct RingMemory {
 
-        memory::dma::Page command;
-        memory::dma::Page event;
-        memory::dma::Page erst;
+		memory::dma::Page command;
+		memory::dma::Page event;
+		memory::dma::Page erst;
 
-        unsigned command_enqueue = 0;
-        unsigned event_dequeue = 0;
+		unsigned command_enqueue = 0;
+		unsigned event_dequeue = 0;
 
-        bool command_cycle = true;
-        bool event_cycle = true;
+		bool command_cycle = true;
+		bool event_cycle = true;
 
-        bool prepared = false;
-    };
+		uint64_t pending_command = 0;
+
+		bool prepared = false;
+	};
 
 	bool prepare_ring_memory(
 		RingMemory& rings,

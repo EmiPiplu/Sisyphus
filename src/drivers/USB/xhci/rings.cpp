@@ -99,14 +99,17 @@ namespace drivers::usb::xhci {
         }
 
         r.command_enqueue = 0;
-        r.event_dequeue = 0;
+		r.event_dequeue = 0;
 
-        r.command_cycle = true;
-        r.event_cycle = true;
+		r.command_cycle = true;
+		r.event_cycle = true;
 
-        r.prepared = true;
+		r.pending_command = 0;
 
-        return true;
+		r.prepared = true;
+
+		return true;
+
     }
 
     bool release_unpublished_rings(
