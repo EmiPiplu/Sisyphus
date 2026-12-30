@@ -14,29 +14,31 @@ namespace drivers::usb::xhci {
         storage[MAX_CONTROLLERS] {};
 
     static bool release_unpublished(
-        DeviceMemory& m
-    ) {
-        bool ok = true;
+		DeviceMemory& m
+	) {
+		bool ok = release_unpublished_rings(
+			m.rings
+		);
 
-        for (unsigned i = 0;
-            i < m.scratchpad_count;
-            ++i) {
+		for (unsigned i = 0;
+			i < m.scratchpad_count;
+			++i) {
 
-            ok &= memory::dma::release_page(
-                m.scratchpads[i]
-            );
-        }
+			ok &= memory::dma::release_page(
+				m.scratchpads[i]
+			);
+		}
 
-        ok &= memory::dma::release_page(
-            m.scratchpad_array
-        );
+		ok &= memory::dma::release_page(
+			m.scratchpad_array
+		);
 
-        ok &= memory::dma::release_page(
-            m.dcbaa
-        );
+		ok &= memory::dma::release_page(
+			m.dcbaa
+		);
 
-        return ok;
-    }
+		return ok;
+	}
 
     static bool prepare_one(
         unsigned index,
@@ -100,21 +102,28 @@ namespace drivers::usb::xhci {
             }
         }
 
-        if (!ok) {
-            m.state = MemoryState::Failed;
+        if (ok) {
+			ok = prepare_ring_memory(
+				m.rings,
+				limit
+			);
+		}
 
-            const bool reclaimed =
-                release_unpublished(m);
+		if (!ok) {
+			m.state = MemoryState::Failed;
 
-            KLog(
-                LogLevel::Warn,
-                "xHCI %u: DMA allocation failed; cleanup=%s",
-                index,
-                reclaimed ? "OK" : "INCOMPLETE"
-            );
+			const bool reclaimed =
+				release_unpublished(m);
 
-            return false;
-        }
+			KLog(
+				LogLevel::Warn,
+				"xHCI %u: DMA preparation failed; cleanup=%s",
+				index,
+				reclaimed ? "OK" : "INCOMPLETE"
+			);
+
+			return false;
+		}
 
         m.state = MemoryState::Prepared;
 
@@ -134,15 +143,31 @@ namespace drivers::usb::xhci {
                 m.scratchpad_array.physical
         );
 
-        KLog(
-            LogLevel::Ok,
-            "  %u pages reserved; DMA pointers unpublished",
-            1u
-                + unsigned(m.scratchpad_count)
-                + (m.scratchpad_count ? 1u : 0u)
-        );
+		KLog(
+			LogLevel::Info,
+			"  Command=%016llx Event=%016llx ERST=%016llx",
+			(unsigned long long)m.rings.command.physical,
+			(unsigned long long)m.rings.event.physical,
+			(unsigned long long)m.rings.erst.physical
+		);
 
-        return true;
+		KLog(
+			LogLevel::Ok,
+			"  Ring layout verified: CMD=%u EVT=%u",
+			unsigned(COMMAND_LINK_INDEX),
+			unsigned(TRBS_PER_PAGE)
+		);
+
+		KLog(
+			LogLevel::Ok,
+			"  %u pages reserved; DMA pointers unpublished",
+			4u
+				+ unsigned(m.scratchpad_count)
+				+ (m.scratchpad_count ? 1u : 0u)
+		);
+
+		return true;
+
     }
 
     void prepare_device_memory() {

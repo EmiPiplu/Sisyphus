@@ -4,6 +4,7 @@
 
 #include <memory/dma.hpp>
 #include <memory/physical.hpp>
+#include "rings.hpp"
 
 namespace drivers::usb::xhci {
 
@@ -21,20 +22,22 @@ namespace drivers::usb::xhci {
     };
 
     struct DeviceMemory {
-        MemoryState state =
-            MemoryState::NotAttempted;
+		MemoryState state =
+			MemoryState::NotAttempted;
 
-        uint16_t slots = 0;
+		uint16_t slots = 0;
 
-        uint16_t scratchpad_count = 0;
+		uint16_t scratchpad_count = 0;
 
-        memory::dma::Page dcbaa;
+		memory::dma::Page dcbaa;
 
-        memory::dma::Page scratchpad_array;
+		memory::dma::Page scratchpad_array;
 
-        memory::dma::Page
-            scratchpads[MAX_SCRATCHPADS];
-    };
+		memory::dma::Page
+			scratchpads[MAX_SCRATCHPADS];
+
+		RingMemory rings;
+	};
 
     void prepare_device_memory();
 
