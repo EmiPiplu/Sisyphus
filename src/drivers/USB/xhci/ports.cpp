@@ -43,6 +43,74 @@ namespace drivers::usb::xhci {
         return true;
     }
 
+	bool acknowledge_port_changes(
+		const Controller& c,
+		unsigned port,
+		const SupportedProtocol& protocol,
+		const PortStatus& status
+	) {
+		if (!port
+			|| port > c.max_ports
+
+			|| (protocol.major != 2
+				&& protocol.major != 3)
+
+			|| protocol.name != 0x20425355u
+
+			|| port < protocol.first_port
+
+			|| port >= unsigned(protocol.first_port)
+				+ protocol.port_count) {
+
+			return false;
+		}
+
+		// Ordinary persistent fields that must
+		// survive a PORTSC write.
+
+		constexpr uint32_t preserve =
+			(0xfu << 5)       // PLS
+			| reg::PORT_PP     // Port power
+			| (3u << 14)       // Port indicators
+			| (7u << 25);      // Wake enables
+
+		// WRC and CEC are not applicable to USB2.
+
+		const uint32_t allowed =
+			protocol.major == 2
+
+			? reg::PORT_CHANGE_MASK
+				& ~((1u << 19) | reg::PORT_CEC)
+
+			: reg::PORT_CHANGE_MASK;
+
+		const uint32_t changes =
+			status.changes();
+
+		if (changes & ~allowed) {
+			return false;
+		}
+
+		if (!changes) {
+			return true;
+		}
+
+		const uint32_t value =
+			(status.raw & preserve)
+			| changes;
+
+		return reg::write32(
+			c,
+			reg::operational(
+				c,
+				reg::PORT_BASE
+					+ (port - 1)
+					* reg::PORT_STRIDE
+			),
+			value
+		);
+	}
+
     const SupportedProtocol* protocol_for_port(
         const ExtendedCapabilities& e,
         unsigned port

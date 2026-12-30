@@ -63,4 +63,11 @@ namespace drivers::usb::xhci {
 
     void inspect_root_ports();
 
+	bool acknowledge_port_changes(
+		const Controller& c,
+		unsigned port,
+		const SupportedProtocol& protocol,
+		const PortStatus& status
+	);
+
 }

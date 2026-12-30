@@ -9,6 +9,7 @@
 #include <drivers/usb/xhci/device_memory.hpp>
 #include <drivers/usb/xhci/publish.hpp>
 #include <drivers/usb/xhci/ports.hpp>
+#include <drivers/usb/xhci/slots.hpp>
 
 #include <kernel/log/log.hpp>
 
@@ -89,6 +90,8 @@ namespace kernel::init {
         drivers::usb::xhci::prepare_device_memory();
 
 		drivers::usb::xhci::publish_device_memory(snapshot);
+
+		drivers::usb::xhci::prepare_slot_service(snapshot);
 
 		drivers::usb::xhci::inspect_root_ports();
 

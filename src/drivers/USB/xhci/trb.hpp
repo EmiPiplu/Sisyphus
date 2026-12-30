@@ -15,21 +15,23 @@ namespace drivers::usb::xhci {
     static_assert(alignof(Trb) == 16);
     static_assert(offsetof(Trb, control) == 12);
 
-    enum class TrbType : uint8_t {
-        Normal = 1,
-        SetupStage = 2,
-        DataStage = 3,
-        StatusStage = 4,
-        Link = 6,
+	enum class TrbType : uint8_t {
+		Normal = 1,
+		SetupStage = 2,
+		DataStage = 3,
+		StatusStage = 4,
+		Link = 6,
 
-        EnableSlot = 9,
-        AddressDevice = 11,
-        NoOpCommand = 23,
+		EnableSlot = 9,
+		DisableSlot = 10,
+		AddressDevice = 11,
 
-        TransferEvent = 32,
-        CommandCompletion = 33,
-        PortStatusChange = 34
-    };
+		NoOpCommand = 23,
+
+		TransferEvent = 32,
+		CommandCompletion = 33,
+		PortStatusChange = 34
+	};
 
     inline constexpr uint32_t TRB_CYCLE =
         1u << 0;

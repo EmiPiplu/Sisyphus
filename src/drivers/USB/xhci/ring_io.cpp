@@ -14,7 +14,8 @@ namespace drivers::usb::xhci {
             || r.command_enqueue >= COMMAND_LINK_INDEX
             || !r.command.data()
             || !r.command.device_address()
-            || (command.control & TRB_CYCLE)) {
+            || (command.control & TRB_CYCLE)
+		) {
 
             return false;
         }
@@ -23,6 +24,7 @@ namespace drivers::usb::xhci {
             case TrbType::NoOpCommand:
             case TrbType::EnableSlot:
             case TrbType::AddressDevice:
+			case TrbType::DisableSlot:
                 break;
 
             default:

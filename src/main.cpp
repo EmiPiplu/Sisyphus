@@ -19,6 +19,7 @@
 #include <kernel/shell/shell.hpp>
 #include <drivers/iommu/iommu.hpp>
 #include <memory/dma.hpp>
+#include <drivers/usb/xhci/runtime.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -274,6 +275,8 @@ void kernel_main(const void* boot_info) {
 		}
 	}
 
+	drivers::usb::xhci::start_service();
+
 	if (graphics::statusbar::available()) {
 		if (graphics::statusbar::start()) {
 			KLog(
@@ -295,6 +298,7 @@ void kernel_main(const void* boot_info) {
 		selftest::framebuffer_hammer();
 	}
 
+	/*
 	if constexpr (config::RUN_KERNEL_SHELL) {
 		if (kernel::shell::start()) {
 			KLog(
@@ -308,11 +312,7 @@ void kernel_main(const void* boot_info) {
 			);
 		}
 	}
-
-	KLog(
-		LogLevel::Debug,
-		"Entering bootstrap idle loop"
-	);
+	*/
 
 	x86_64::idle();
 
