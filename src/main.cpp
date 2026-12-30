@@ -17,6 +17,7 @@
 #include <kernel/input/input.hpp>
 #include <drivers/input/ps2/keyboard.hpp>
 #include <kernel/shell/shell.hpp>
+#include <drivers/iommu/iommu.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -48,10 +49,9 @@ void kernel_main(const void* boot_info) {
 	kernel::init::clocksource();
 	kernel::init::rtc();
 
-	if constexpr (config::PROBE_XHCI) {
-		kernel::init::usb(snapshot);
-	}
+	drivers::iommu::discover(snapshot);
 
+	kernel::init::usb(snapshot);
 	kernel::init::smp_paging();
 
     if (!kernel::scheduler::initialise()) {

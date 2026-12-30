@@ -1,19 +1,18 @@
 #include "init.hpp"
 
 #include <drivers/pci/pci.hpp>
-#include <drivers/usb/xhci/xhci.hpp>
+#include <drivers/iommu/iommu.hpp>
 
-#include <kernel/log/log.hpp>
-#include <config.hpp>
+#include <drivers/usb/xhci/xhci.hpp>
 #include <drivers/usb/xhci/extended.hpp>
 #include <drivers/usb/xhci/reset.hpp>
 #include <drivers/usb/xhci/device_memory.hpp>
 
+#include <kernel/log/log.hpp>
+
 namespace kernel::init {
 
-    void usb(
-        const boot::BootSnapshot& snapshot
-    ) {
+    void usb(const boot::BootSnapshot& snapshot) {
         if (!drivers::pci::initialise()) {
             KLog(
                 LogLevel::Warn,
@@ -24,21 +23,9 @@ namespace kernel::init {
         }
 
         const auto r =
-            drivers::usb::xhci::discover(
-                snapshot
-            );
+            drivers::usb::xhci::discover(snapshot);
 
-		drivers::usb::xhci::inspect_extended_capabilities();
-
-		drivers::usb::xhci::reset_discovered_controllers();
-	
-		drivers::usb::xhci::prepare_device_memory();
-
-
-
-
-
-		KLog(
+        KLog(
             LogLevel::Info,
             "PCI segment 0: %u functions",
             unsigned(r.pci_functions)
@@ -57,12 +44,47 @@ namespace kernel::init {
             r.found == r.inspected
                 ? LogLevel::Ok
                 : LogLevel::Warn,
+
             "xHCI discovery: %u/%u controllers inspected",
             unsigned(r.inspected),
             unsigned(r.found)
         );
 
+        if (!r.inspected) {
+            return;
+        }
 
+        for (unsigned i = 0;
+             i < drivers::usb::xhci::count();
+             ++i) {
+
+            const auto* c =
+                drivers::usb::xhci::controller_at(i);
+
+            if (!c) {
+                continue;
+            }
+
+            const auto& a =
+                c->function.address;
+
+            const uint16_t rid = uint16_t(
+                (uint16_t(a.bus) << 8) |
+                (uint16_t(a.device) << 3) |
+                uint16_t(a.function)
+            );
+
+            drivers::iommu::report_requester(
+                a.segment,
+                rid
+            );
+        }
+
+        drivers::usb::xhci::inspect_extended_capabilities();
+
+        drivers::usb::xhci::reset_discovered_controllers();
+
+        drivers::usb::xhci::prepare_device_memory();
     }
 
 }

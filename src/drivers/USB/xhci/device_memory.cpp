@@ -237,16 +237,16 @@ namespace drivers::usb::xhci {
         );
     }
 
-    const DeviceMemory* device_memory_at(
-        unsigned index
-    ) {
-        if (index >= count()
-            || index >= MAX_CONTROLLERS) {
+	DeviceMemory* device_memory_at(
+		unsigned index
+	) {
+		if (index >= count()
+			|| index >= MAX_CONTROLLERS) {
 
-            return nullptr;
-        }
+			return nullptr;
+		}
 
-        return &storage[index];
-    }
+		return &storage[index];
+	}
 
 }

@@ -14,12 +14,13 @@ namespace drivers::usb::xhci {
         memory::physical::PAGE_SIZE
         / sizeof(uint64_t);
 
-    enum class MemoryState : uint8_t {
-        NotAttempted,
-        Skipped,
-        Failed,
-        Prepared
-    };
+	enum class MemoryState : uint8_t {
+		NotAttempted,
+		Skipped,
+		Failed,
+		Prepared,
+		Published
+	};
 
     struct DeviceMemory {
 		MemoryState state =
@@ -41,8 +42,8 @@ namespace drivers::usb::xhci {
 
     void prepare_device_memory();
 
-    const DeviceMemory* device_memory_at(
-        unsigned index
-    );
+	DeviceMemory* device_memory_at(
+		unsigned index
+	);
 
 }
