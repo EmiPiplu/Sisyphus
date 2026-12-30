@@ -25,6 +25,11 @@ namespace drivers::usb::xhci {
 		EnableSlot = 9,
 		DisableSlot = 10,
 		AddressDevice = 11,
+		ConfigureEndpoint = 12,
+
+		EvaluateContext = 13,
+		ResetEndpoint = 14,
+		StopEndpoint = 15,
 
 		NoOpCommand = 23,
 

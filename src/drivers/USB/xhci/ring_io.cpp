@@ -25,6 +25,10 @@ namespace drivers::usb::xhci {
             case TrbType::EnableSlot:
             case TrbType::AddressDevice:
 			case TrbType::DisableSlot:
+			case TrbType::EvaluateContext:
+            case TrbType::ConfigureEndpoint:
+            case TrbType::ResetEndpoint:
+            case TrbType::StopEndpoint:
                 break;
 
             default:

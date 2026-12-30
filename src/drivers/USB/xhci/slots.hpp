@@ -32,4 +32,13 @@ namespace drivers::usb::xhci {
         const Trb& event
     );
 
+	const char* complete_transfer(
+		unsigned index,
+		const Controller& c,
+		DeviceMemory& m,
+		const Trb& event
+	);
+
+    void release_controller_keyboards(unsigned index);
+
 }

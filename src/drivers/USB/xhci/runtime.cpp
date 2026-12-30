@@ -285,6 +285,8 @@ namespace drivers::usb::xhci {
             const ExtendedCapabilities& e,
             const char* reason
         ) {
+            release_controller_keyboards(index);
+
             const bool stopped =
                 halt_controller(c, e);
 
@@ -529,6 +531,24 @@ namespace drivers::usb::xhci {
 					continue;
 				}
 
+				if (trb_type(event.control)
+					== TrbType::TransferEvent) {
+
+					const char* error =
+						complete_transfer(
+							index,
+							c,
+							m,
+							event
+						);
+
+					if (error) {
+						return error;
+					}
+
+					continue;
+				}
+
 				if (type != TrbType::PortStatusChange) {
 					return "unexpected event TRB";
 				}
@@ -628,6 +648,7 @@ namespace drivers::usb::xhci {
 					*protocol,
 					s,
 					port.reset.phase == PortPhase::Ready
+						&& port.reset.verified_reset
 				);
 			}
 

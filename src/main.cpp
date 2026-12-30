@@ -298,7 +298,6 @@ void kernel_main(const void* boot_info) {
 		selftest::framebuffer_hammer();
 	}
 
-	/*
 	if constexpr (config::RUN_KERNEL_SHELL) {
 		if (kernel::shell::start()) {
 			KLog(
@@ -312,7 +311,6 @@ void kernel_main(const void* boot_info) {
 			);
 		}
 	}
-	*/
 
 	x86_64::idle();
 

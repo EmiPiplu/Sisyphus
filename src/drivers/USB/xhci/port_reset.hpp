@@ -14,9 +14,12 @@ namespace drivers::usb::xhci {
     };
 
     struct PortReset {
-        PortPhase phase = PortPhase::Detached;
-        uint64_t since = 0;
-    };
+		PortPhase phase = PortPhase::Detached;
+
+		uint64_t since = 0;
+
+		bool verified_reset = false;
+	};
 
     // Runtime worker only.
     // Called after acknowledging sampled PORTSC changes.

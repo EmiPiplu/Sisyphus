@@ -234,7 +234,8 @@ namespace drivers::usb::xhci {
                 }
 
                 reset.phase = PortPhase::Recovering;
-                reset.since = now;
+				reset.since = now;
+				reset.verified_reset = true;
 
                 KLog(
                     LogLevel::Ok,
