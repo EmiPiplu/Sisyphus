@@ -7,6 +7,7 @@
 #include <config.hpp>
 #include <drivers/usb/xhci/extended.hpp>
 #include <drivers/usb/xhci/reset.hpp>
+#include <drivers/usb/xhci/device_memory.hpp>
 
 namespace kernel::init {
 
@@ -30,8 +31,14 @@ namespace kernel::init {
 		drivers::usb::xhci::inspect_extended_capabilities();
 
 		drivers::usb::xhci::reset_discovered_controllers();
+	
+		drivers::usb::xhci::prepare_device_memory();
 
-        KLog(
+
+
+
+
+		KLog(
             LogLevel::Info,
             "PCI segment 0: %u functions",
             unsigned(r.pci_functions)

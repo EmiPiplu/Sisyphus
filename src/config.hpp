@@ -20,7 +20,7 @@ namespace config {
 	inline constexpr unsigned AP_TIMER_BATCH_SIZE = 4;
     inline constexpr unsigned LAPIC_TIMER_HZ = 100;
 	inline constexpr unsigned FRAMEBUFFER_HAMMER_BASE_MS = 250;	
-	inline constexpr unsigned XHCI_DIAGNOSTIC_PAUSE_MS = 10000;
+	inline constexpr unsigned XHCI_DIAGNOSTIC_PAUSE_MS = 1000;
 	enum class PanicDemo {
         Disabled,
         Manual,
