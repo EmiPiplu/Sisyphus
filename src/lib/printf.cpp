@@ -335,17 +335,7 @@ namespace kernel {
     static bool framebuffer_output_enabled = true;
 
 	static void console_sink(char c, void*) {
-		if (c == '\n') {
-			serial::raw::put('\r');
-		}
-
-		serial::raw::put(c);
-
-		if (framebuffer_output_enabled &&
-			graphics::console::raw::available()) {
-
-			graphics::console::raw::put_char(c);
-		}
+		output::put_unlocked(c);
 	}
 
 	namespace output {
@@ -356,11 +346,32 @@ namespace kernel {
 			framebuffer_output_enabled = enabled;
 		}
 
-		void write_unlocked(const char* text) {
+		void put_unlocked(
+			char c,
+			bool mirror_framebuffer
+		) {
+			if (c == '\n') {
+				serial::raw::put('\r');
+			}
+
+			serial::raw::put(c);
+
+			if (mirror_framebuffer
+				&& framebuffer_output_enabled
+				&& graphics::console::raw::available()) {
+
+				graphics::console::raw::put_char(c);
+			}
+		}
+
+		void write_unlocked(
+			const char* text,
+			bool mirror_framebuffer
+		) {
 			while (*text) {
-				console_sink(
+				put_unlocked(
 					*text++,
-					nullptr
+					mirror_framebuffer
 				);
 			}
 		}

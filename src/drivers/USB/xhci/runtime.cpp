@@ -785,11 +785,15 @@ namespace drivers::usb::xhci {
                 now
             );
 
-            return service_slot_commands(
-				index,
-				c,
-				m
-			);
+            if (const char* error =
+					service_slot_commands(index, c, m)) {
+
+				return error;
+			}
+
+			publish_device_inventory(index, c);
+
+			return nullptr;
         }
 
         // ------------------------------------

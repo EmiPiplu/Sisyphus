@@ -11,7 +11,15 @@ namespace kernel {
 
 		// Caller must already hold output::Guard.
 
-		void write_unlocked(const char* text);
+		void put_unlocked(
+			char c,
+			bool mirror_framebuffer = true
+		);
+
+		void write_unlocked(
+			const char* text,
+			bool mirror_framebuffer = true
+		);
 
 		int vprintf_unlocked(
 			const char* format,

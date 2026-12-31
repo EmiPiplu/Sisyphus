@@ -5,6 +5,7 @@
 #include "keyboard.hpp"
 #include "../configuration.hpp"
 
+#include <kernel/sync/spinlock.hpp>
 #include <arch/x86_64/paging/paging.hpp>
 #include <kernel/log/log.hpp>
 #include <kernel/time/clocksource.hpp>
@@ -113,6 +114,11 @@ namespace drivers::usb::xhci {
 			unsigned descriptor_mps = 0;
 
 			uint8_t descriptor[18]{};
+
+			bool descriptor_valid = false;
+
+			bool first_interface_known = false;
+			uint8_t first_interface[3]{};
 		};
 
         struct SlotService {
@@ -138,6 +144,11 @@ namespace drivers::usb::xhci {
             services[MAX_CONTROLLERS]{};
 
         static bool attempted = false;
+
+		constinit kernel::sync::SpinLock inventory_lock{};
+
+		constinit DeviceInfo
+			inventory[MAX_CONTROLLERS][LIMIT]{};
 
         void fence() {
             asm volatile("mfence" ::: "memory");
@@ -416,6 +427,110 @@ namespace drivers::usb::xhci {
     }
 
 
+	void publish_device_inventory(
+		unsigned index,
+		const Controller& c
+	) {
+		if (index >= MAX_CONTROLLERS) {
+			return;
+		}
+
+		const auto& s = services[index];
+
+		DeviceInfo next[LIMIT]{};
+
+		if (s.ready) {
+			for (unsigned p = 1; p <= c.max_ports; ++p) {
+				const auto& port = s.ports[p];
+
+				if (!port.slot
+					|| !port.address
+					|| !port.descriptor_valid
+					|| port.retire
+					|| port.blocked) {
+
+					continue;
+				}
+
+				auto& info = next[p];
+
+				info.present = true;
+
+				info.vendor_id = uint16_t(
+					descriptor_u16(port.descriptor + 8)
+				);
+
+				info.product_id = uint16_t(
+					descriptor_u16(port.descriptor + 10)
+				);
+
+				info.bcd_usb = uint16_t(
+					descriptor_u16(port.descriptor + 2)
+				);
+
+				info.slot = uint8_t(port.slot);
+				info.address = uint8_t(port.address);
+				info.speed_id = uint8_t(port.speed_id);
+
+				info.class_code = port.descriptor[4];
+				info.subclass = port.descriptor[5];
+				info.protocol = port.descriptor[6];
+
+				info.configuration_known =
+					port.descriptor_phase ==
+						DescriptorPhase::Known;
+
+				if (info.configuration_known) {
+					info.interfaces = uint8_t(
+						port.configuration_info.interfaces
+					);
+
+					info.first_interface_known =
+						port.first_interface_known;
+
+					if (info.first_interface_known) {
+						info.interface_class =
+							port.first_interface[0];
+
+						info.interface_subclass =
+							port.first_interface[1];
+
+						info.interface_protocol =
+							port.first_interface[2];
+					}
+				}
+
+				info.keyboard_online =
+					port.keyboard.phase ==
+						KeyboardPhase::Ready;
+			}
+		}
+
+		kernel::sync::IrqSpinGuard guard(inventory_lock);
+
+		for (unsigned p = 1; p < LIMIT; ++p) {
+			inventory[index][p] = next[p];
+		}
+	}
+
+	bool device_info_at(
+		unsigned index,
+		unsigned port,
+		DeviceInfo& out
+	) {
+		if (index >= MAX_CONTROLLERS
+			|| !port
+			|| port >= LIMIT) {
+
+			return false;
+		}
+
+		kernel::sync::IrqSpinGuard guard(inventory_lock);
+
+		out = inventory[index][port];
+
+		return out.present;
+	}
 
     void observe_slot_port(
 		unsigned index,
@@ -1301,8 +1416,30 @@ namespace drivers::usb::xhci {
 
 			port.configuration_info = info;
 
-			port.descriptor_phase =
-				DescriptorPhase::Known;
+			// The complete configuration descriptor block
+			// has already passed validation.
+
+			port.first_interface_known = false;
+
+			for (unsigned offset = CONFIG_HEADER_BYTES;
+				offset < length;
+				offset += data[offset]) {
+
+				const auto* d = data + offset;
+
+				// Interface descriptor, alternate setting zero.
+				if (d[1] == 4 && d[3] == 0) {
+					port.first_interface[0] = d[5];
+					port.first_interface[1] = d[6];
+					port.first_interface[2] = d[7];
+
+					port.first_interface_known = true;
+
+					break;
+				}
+			}
+
+			port.descriptor_phase = DescriptorPhase::Known;
 
 			report_configuration(index, p, port);
 
@@ -1547,6 +1684,8 @@ namespace drivers::usb::xhci {
 			return nullptr;
 		}
 
+		port.descriptor_valid = true;
+
 		port.descriptor_phase =
 			DescriptorPhase::ConfigurationHeader;
 
@@ -1679,18 +1818,30 @@ namespace drivers::usb::xhci {
         return "keyboard transfer failed with unverified endpoint state";
     }
 
-    void release_controller_keyboards(unsigned index) {
-        if (index >= MAX_CONTROLLERS) {
-            return;
-        }
+	void release_controller_keyboards(unsigned index) {
+		if (index >= MAX_CONTROLLERS) {
+			return;
+		}
 
-        // Runtime worker shutdown: release only software state;
-        // never reclaim DMA pages based on a failed controller.
-        auto& s = services[index];
-        for (auto& port : s.ports) {
-            port.keyboard.release_keys();
-        }
-    }
+		// This controller is being retired.
+		// Its published inventory is no longer valid.
+		{
+			kernel::sync::IrqSpinGuard guard(inventory_lock);
+
+			for (auto& info : inventory[index]) {
+				info = {};
+			}
+		}
+
+		// Runtime worker shutdown: release only
+		// software state. Do not reclaim DMA pages
+		// based on a failed controller.
+		auto& s = services[index];
+
+		for (auto& port : s.ports) {
+			port.keyboard.release_keys();
+		}
+	}
 
     const char* complete_slot_command(
         unsigned index,
@@ -2028,7 +2179,11 @@ namespace drivers::usb::xhci {
         s.owner[slot] = 0;
 
         port.keyboard.clear_connection();
-        port.slot = 0;
+
+		port.descriptor_valid = false;
+		port.first_interface_known = false;
+
+		port.slot = 0;
 		port.address = 0;
 		port.addressed_since = 0;
 		port.retire = false;

@@ -1,8 +1,10 @@
 #include "shell.hpp"
+#include "device_commands.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include <kernel/log/log.hpp>
 #include <kernel/input/input.hpp>
 #include <kernel/input/layout.hpp>
 #include <kernel/sched/scheduler.hpp>
@@ -51,6 +53,7 @@ namespace kernel::shell {
     static void command_input(const char*);
 	static void command_reboot(const char*);
 	static void command_shutdown(const char*);
+	static void command_dmesg(const char*);
 
     static constexpr Command commands[] = {
         {
@@ -93,11 +96,26 @@ namespace kernel::shell {
             "Show online processor count",
             command_cpus
         },
+		{
+			"lspci",
+			"List PCI functions [page]",
+			command_lspci
+		},
+		{
+			"lsusb",
+			"List USB devices [page]",
+			command_lsusb
+		},
         {
             "input",
             "Show input queue statistics",
             command_input
         },
+		{
+			"dmesg",
+			"Read kernel log [page|all]",
+			command_dmesg
+		},
 		{
 			"reboot",
 			"Restart the machine",
@@ -135,6 +153,169 @@ namespace kernel::shell {
             );
         }
     }
+
+	static void command_dmesg(const char* args) {
+		constexpr uint64_t PAGE_RECORDS = 16;
+
+		unsigned page = 1;
+
+		const bool all = equals(args, "all");
+
+		// ----------------------------------------
+		// Parse command arguments
+		// ----------------------------------------
+
+		if (*args && !all) {
+			page = 0;
+
+			while (*args >= '0' && *args <= '9') {
+				const unsigned digit =
+					unsigned(*args++ - '0');
+
+				if (page > (UINT32_MAX - digit) / 10u) {
+					printf("Usage: dmesg [page|all]\n");
+					return;
+				}
+
+				page = page * 10u + digit;
+			}
+
+			while (*args == ' ') {
+				++args;
+			}
+
+			if (*args || !page) {
+				printf("Usage: dmesg [page|all]\n");
+				return;
+			}
+		}
+
+		// ----------------------------------------
+		// Capture the current log boundaries
+		// ----------------------------------------
+
+		const auto range = log_history();
+
+		const uint64_t count =
+			range.next - range.first;
+
+		if (!count) {
+			printf("Kernel log is empty\n");
+			return;
+		}
+
+		const uint64_t pages =
+			(count - 1) / PAGE_RECORDS + 1;
+
+		if (!all && page > pages) {
+			printf(
+				"No page %u (%llu pages available)\n",
+
+				page,
+
+				static_cast<unsigned long long>(
+					pages
+				)
+			);
+
+			return;
+		}
+
+		// ----------------------------------------
+		// Calculate the requested sequence range
+		// ----------------------------------------
+
+		uint64_t begin = range.first;
+		uint64_t end = range.next;
+
+		if (!all) {
+			end -= uint64_t(page - 1) * PAGE_RECORDS;
+
+			if (end - begin > PAGE_RECORDS) {
+				begin = end - PAGE_RECORDS;
+			}
+		}
+
+		// ----------------------------------------
+		// Display retained records
+		// ----------------------------------------
+
+		unsigned missed = 0;
+
+		for (uint64_t seq = begin;
+			seq < end;
+			++seq) {
+
+			LogRecord record{};
+
+			if (!read_log_record(seq, record)) {
+				++missed;
+				continue;
+			}
+
+			// Normal printf, NOT KLog.
+			// Replaying a record must not generate
+			// another kernel log record.
+
+			printf(
+				"#%llu %s %s%s%s\n",
+
+				static_cast<unsigned long long>(
+					record.sequence
+				),
+
+				log_level_prefix(record.level),
+
+				record.text,
+
+				record.truncated
+					? " [truncated]"
+					: "",
+
+				record.format_error
+					? " [format error]"
+					: ""
+			);
+		}
+
+		// ----------------------------------------
+		// Summary
+		// ----------------------------------------
+
+		if (missed) {
+			printf(
+				"%u records overwritten during listing\n",
+				missed
+			);
+		}
+
+		if (!all) {
+			printf(
+				"Page %u/%llu (newest page first)\n",
+
+				page,
+
+				static_cast<unsigned long long>(
+					pages
+				)
+			);
+		}
+
+		printf(
+			"%llu/%zu records retained; "
+			"%llu overwritten\n",
+
+			static_cast<unsigned long long>(
+				count
+			),
+
+			LOG_HISTORY_CAPACITY,
+
+			static_cast<unsigned long long>(
+				range.first
+			)
+		);
+	}
 
     static void command_about(const char*) {
         printf(
@@ -386,8 +567,13 @@ namespace kernel::shell {
     // Shell thread
     // ----------------------------------------
 
-    static void shell_thread() {
-        char line[LINE_CAPACITY] {};
+	static void shell_thread() {
+		// The shell now owns ordinary framebuffer
+		// console output.
+
+		set_log_console_enabled(false);
+
+		char line[LINE_CAPACITY] {};
 
         size_t length = 0;
 
