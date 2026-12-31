@@ -43,6 +43,13 @@ namespace kernel::shell {
                     "  %s/\n",
                     entry.name
                 );
+
+            } else if (!entry.info.size_known) {
+                printf(
+                    "  %s (generated)\n",
+                    entry.name
+                );
+
             } else {
                 printf(
                     "  %s (%llu bytes)\n",
@@ -151,25 +158,33 @@ namespace kernel::shell {
             return;
         }
 
-        // Recovery shell: bounded text preview.
+        constexpr size_t CHUNK = 1024;
         constexpr uint64_t MAX_PREVIEW = 4096;
 
-        uint64_t offset = 0;
+        const bool known =
+            target.node.info.size_known;
+
+        const uint64_t size =
+            target.node.info.size;
 
         const uint64_t limit =
-            target.node.info.size < MAX_PREVIEW
-                ? target.node.info.size
-                : MAX_PREVIEW;
+            known
+                ? (size < MAX_PREVIEW
+                    ? size
+                    : MAX_PREVIEW)
+                : CHUNK;
+
+        uint64_t offset = 0;
 
         char last = '\n';
 
         while (offset < limit) {
-            char buffer[257]{};
+            char buffer[CHUNK + 1]{};
 
             const size_t request =
-                limit - offset < sizeof(buffer) - 1
+                limit - offset < CHUNK
                     ? size_t(limit - offset)
-                    : sizeof(buffer) - 1;
+                    : CHUNK;
 
             size_t received = 0;
 
@@ -182,7 +197,7 @@ namespace kernel::shell {
             );
 
             if (result != vfs::Result::Ok
-                || !received) {
+                || (known && !received)) {
 
                 if (last != '\n') {
                     printf("\n");
@@ -222,19 +237,27 @@ namespace kernel::shell {
             }
 
             offset += received;
+
+            // One snapshot for a generated file.
+            if (!known) {
+                break;
+            }
         }
 
         if (last != '\n') {
             printf("\n");
         }
 
-        if (offset < target.node.info.size) {
+        if (known && offset < size) {
             printf(
                 "[preview: %llu/%llu bytes]\n",
                 static_cast<unsigned long long>(offset),
-                static_cast<unsigned long long>(
-                    target.node.info.size
-                )
+                static_cast<unsigned long long>(size)
+            );
+
+        } else if (!known && offset == CHUNK) {
+            printf(
+                "[single-read preview limit reached]\n"
             );
         }
     }

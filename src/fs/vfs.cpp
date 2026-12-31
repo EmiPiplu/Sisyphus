@@ -289,15 +289,21 @@ namespace vfs {
             return Result::IoError;
         }
 
-        if (offset >= node.info.size || !count) {
+        if (!count) {
             return Result::Ok;
         }
 
-        const uint64_t remaining =
-            node.info.size - offset;
+        if (node.info.size_known) {
+            if (offset >= node.info.size) {
+                return Result::Ok;
+            }
 
-        if (remaining < count) {
-            count = size_t(remaining);
+            const uint64_t remaining =
+                node.info.size - offset;
+
+            if (remaining < count) {
+                count = size_t(remaining);
+            }
         }
 
         const auto* fs = node.filesystem;

@@ -28,6 +28,7 @@ namespace vfs {
         uint64_t id = 0;
         Type type = Type::Invalid;
         uint64_t size = 0;
+        bool size_known = true;
     };
 
     struct DirectoryEntry {

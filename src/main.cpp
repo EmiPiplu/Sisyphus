@@ -20,6 +20,7 @@
 #include <drivers/iommu/iommu.hpp>
 #include <memory/dma.hpp>
 #include <drivers/usb/xhci/runtime.hpp>
+#include <fs/sysfs.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -119,6 +120,18 @@ void kernel_main(const void* boot_info) {
     
 	if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();
+    }
+
+	if (vfs::sysfs::mount()) {
+        KLog(
+            LogLevel::Ok,
+            "VFS: mounted /sys"
+        );
+    } else {
+        KLog(
+            LogLevel::Warn,
+            "VFS: failed to mount /sys"
+        );
     }
 
     KLog(LogLevel::Ok, "Kernel initialisation complete");
