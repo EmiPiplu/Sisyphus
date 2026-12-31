@@ -1,5 +1,6 @@
 #include "shell.hpp"
 #include "device_commands.hpp"
+#include "fs_commands.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -106,6 +107,26 @@ namespace kernel::shell {
 			"List USB devices [page]",
 			command_lsusb
 		},
+		{
+            "ls",
+            "List directory [path]",
+            command_ls
+        },
+        {
+            "cd",
+            "Change directory [path]",
+            command_cd
+        },
+        {
+            "pwd",
+            "Print working directory",
+            command_pwd
+        },
+        {
+            "cat",
+            "Preview file <path>",
+            command_cat
+        },
         {
             "input",
             "Show input queue statistics",

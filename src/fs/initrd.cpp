@@ -233,6 +233,43 @@ namespace initrd {
         return false;
     }
 
+    bool visit(Visitor visitor, void* context) {
+        if (!archive || !visitor) {
+            return false;
+        }
+
+        size_t offset = 0;
+
+        while (offset < archive_size) {
+            Entry entry{};
+
+            if (!read_entry(
+                    archive,
+                    archive_size,
+                    offset,
+                    entry
+                )) {
+                return false;
+            }
+
+            if (is_trailer(entry)) {
+                return true;
+            }
+
+            const EntryView view{
+                entry.name,
+                {entry.data, entry.size},
+                (entry.mode & TYPE_MASK) == DIRECTORY
+            };
+
+            if (!visitor(view, context)) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     bool available() {
         return archive != nullptr;
     }

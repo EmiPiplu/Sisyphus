@@ -6,6 +6,7 @@
 #include <boot/sentinel/framebuffer.hpp>
 #include <boot/sentinel/modules.hpp>
 #include <fs/initrd.hpp>
+#include <fs/initrd_fs.hpp>
 #include <drivers/video/framebuffer.hpp>
 #include <graphics/font.hpp>
 #include <graphics/console.hpp>
@@ -30,6 +31,18 @@ void resources(const boot::BootSnapshot& snapshot) {
         panic("Failed to mount initrd", PanicCode::InitrdInitialisation);
     }
     KLog(LogLevel::Ok, "Initrd mounted");
+
+	if (vfs::mount_initrd()) {
+        KLog(
+            LogLevel::Ok,
+            "VFS: mounted /initrd"
+        );
+    } else {
+        KLog(
+            LogLevel::Warn,
+            "VFS: initrd index or mount failed"
+        );
+    }
 
     ::initrd::File font {};
     if (!::initrd::find("fonts/font.psf", font)) {

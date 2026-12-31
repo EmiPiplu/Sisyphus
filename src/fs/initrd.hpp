@@ -10,6 +10,18 @@ namespace initrd {
         size_t size;
     };
 
+    struct EntryView {
+        const char* path;
+        File file;
+        bool directory;
+    };
+
+    using Visitor = bool (*)(const EntryView&, void*);
+
+    // Visit the already validated, immutable archive.
+    // A false visitor result aborts the traversal.
+    bool visit(Visitor visitor, void* context);
+
     bool mount(
         const void* data,
         size_t size
