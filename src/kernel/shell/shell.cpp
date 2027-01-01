@@ -55,6 +55,7 @@ namespace kernel::shell {
 	static void command_reboot(const char*);
 	static void command_shutdown(const char*);
 	static void command_dmesg(const char*);
+    static void command_s5info(const char*);
 
     static constexpr Command commands[] = {
         {
@@ -127,6 +128,16 @@ namespace kernel::shell {
             "Preview file <path>",
             command_cat
         },
+		        {
+            "readhex",
+            "Read bytes <path> [1-256]",
+            command_readhex
+        },
+        {
+            "write",
+            "Write text <path> <text>",
+            command_write
+        },
         {
             "input",
             "Show input queue statistics",
@@ -142,6 +153,11 @@ namespace kernel::shell {
 			"Restart the machine",
 			command_reboot
 		},
+		{
+            "s5info",
+            "Inspect static ACPI S5 data",
+            command_s5info
+        },
 		{
 			"shutdown",
 			"Power off the machine",
@@ -490,6 +506,15 @@ namespace kernel::shell {
 			);
 		}
 	}
+
+	static void command_s5info(const char* args) {
+        if (*args) {
+            printf("Usage: s5info\n");
+            return;
+        }
+
+        power::s5info();
+    }
 
 	static void command_shutdown(const char* args) {
 		if (*args) {

@@ -35,11 +35,10 @@ namespace acpi {
             }
         };
 
-        // Decode an AML PkgLength and isolate
-        // its contents in a separate cursor.
-        bool package(Cursor& c, Cursor& body) {
-            const auto* start = c.p;
-
+        bool encoded_length(
+            Cursor& c,
+            uint32_t& length
+        ) {
             uint8_t lead;
 
             if (!c.byte(lead)) {
@@ -52,7 +51,7 @@ namespace acpi {
                 return false;
             }
 
-            uint32_t length =
+            length =
                 lead & (extra ? 0x0F : 0x3F);
 
             for (unsigned i = 0; i < extra; ++i) {
@@ -66,9 +65,20 @@ namespace acpi {
                     uint32_t(b) << (4 + 8 * i);
             }
 
-            if (length < extra + 1 ||
-                length > size_t(c.end - start)) {
+            return true;
+        }
 
+        bool package(
+            Cursor& c,
+            Cursor& body
+        ) {
+            const auto* start = c.p;
+
+            uint32_t length;
+
+            if (!encoded_length(c, length)
+                || length < size_t(c.p - start)
+                || length > size_t(c.end - start)) {
                 return false;
             }
 
@@ -154,8 +164,13 @@ namespace acpi {
         bool name(
             Cursor& c,
             bool& s5,
-            bool& root
+            bool& root,
+            uint32_t* single = nullptr
         ) {
+            if (single) {
+                *single = 0;
+            }
+
             s5 = false;
             root = false;
 
@@ -196,16 +211,17 @@ namespace acpi {
             }
 
             s5 =
-                segments == 1 &&
-                c.p[0] == '_' &&
-                c.p[1] == 'S' &&
-                c.p[2] == '5' &&
-                c.p[3] == '_';
+                segments == 1
+                && c.p[0] == '_'
+                && c.p[1] == 'S'
+                && c.p[2] == '5'
+                && c.p[3] == '_';
 
-            for (unsigned i = 0;
-                 i < segments;
-                 ++i) {
-
+            for (
+                unsigned i = 0;
+                i < segments;
+                ++i
+            ) {
                 if (!lead_char(c.p[0])) {
                     return false;
                 }
@@ -213,11 +229,18 @@ namespace acpi {
                 for (unsigned j = 1; j < 4; ++j) {
                     const auto ch = c.p[j];
 
-                    if (!lead_char(ch) &&
-                        !(ch >= '0' && ch <= '9')) {
-
+                    if (!lead_char(ch)
+                        && !(ch >= '0' && ch <= '9')) {
                         return false;
                     }
+                }
+
+                if (single && segments == 1) {
+                    *single =
+                        uint32_t(c.p[0])
+                        | (uint32_t(c.p[1]) << 8)
+                        | (uint32_t(c.p[2]) << 16)
+                        | (uint32_t(c.p[3]) << 24);
                 }
 
                 c.p += 4;
@@ -231,6 +254,186 @@ namespace acpi {
             bool root;
 
             return name(c, s5, root);
+        }
+
+		struct DataNames {
+            uint32_t keys[2048]{};
+
+            size_t count = 0;
+
+            bool contains(uint32_t key) const {
+                if (!key) {
+                    return false;
+                }
+
+                for (size_t i = 0; i < count; ++i) {
+                    if (keys[i] == key) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            bool add(uint32_t key) {
+                if (!key || contains(key)) {
+                    return true;
+                }
+
+                if (count == sizeof(keys) / sizeof(keys[0])) {
+                    return false;
+                }
+
+                keys[count++] = key;
+
+                return true;
+            }
+        };
+
+        bool skip_integer_operand(
+            Cursor& c,
+            const DataNames& names
+        ) {
+            Cursor trial = c;
+
+            uint64_t ignored;
+
+            if (integer(trial, ignored)) {
+                c = trial;
+                return true;
+            }
+
+            trial = c;
+
+            bool s5;
+            bool root;
+
+            uint32_t key;
+
+            if (!name(trial, s5, root, &key)
+                || !names.contains(key)) {
+                return false;
+            }
+
+            c = trial;
+
+            return true;
+        }
+
+		bool field_names(
+            Cursor body,
+            uint8_t ext,
+            DataNames& names
+        ) {
+            // OperationRegion or index-register name.
+            if (!skip_name(body)) {
+                return false;
+            }
+
+            // IndexField and BankField have a second name.
+            if (
+                (ext == 0x86 || ext == 0x87)
+                && !skip_name(body)
+            ) {
+                return false;
+            }
+
+            // BankField additionally has a bank-value operand.
+            if (
+                ext == 0x87
+                && !skip_integer_operand(body, names)
+            ) {
+                return false;
+            }
+
+            // FieldFlags.
+            if (!body.skip(1)) {
+                return false;
+            }
+
+            while (body.remaining()) {
+                uint8_t op;
+
+                if (!body.byte(op)) {
+                    return false;
+                }
+
+                uint32_t bits;
+
+                switch (op) {
+
+                    case 0x00: // ReservedField
+
+                        if (!encoded_length(body, bits)) {
+                            return false;
+                        }
+
+                        break;
+
+                    case 0x01: // AccessField
+
+                        if (!body.skip(2)) {
+                            return false;
+                        }
+
+                        break;
+
+                    case 0x02: // ConnectField
+
+                        if (!body.remaining()) {
+                            return false;
+                        }
+
+                        if (*body.p == 0x11) {
+                            ++body.p;
+
+                            Cursor buffer{};
+
+                            if (!package(body, buffer)) {
+                                return false;
+                            }
+
+                        } else if (!skip_name(body)) {
+                            return false;
+                        }
+
+                        break;
+
+                    case 0x03: // ExtendedAccessField
+
+                        if (!body.skip(3)) {
+                            return false;
+                        }
+
+                        break;
+
+                    default: { // NamedField
+
+                        if (!lead_char(op)) {
+                            return false;
+                        }
+
+                        --body.p;
+
+                        bool s5;
+                        bool root;
+
+                        uint32_t key;
+
+                        if (!name(body, s5, root, &key)
+                            || !key
+                            || !encoded_length(body, bits)
+                            || !names.add(key)) {
+
+                            return false;
+                        }
+
+                        break;
+                    }
+                }
+            }
+
+            return true;
         }
 
         // Skip a statically understood data object.
@@ -331,57 +534,133 @@ namespace acpi {
         Result scan(
             Cursor c,
             SleepTypes& out,
-            unsigned depth
+            unsigned depth,
+            const uint8_t* base,
+            SleepScanReport& report,
+            DataNames& names
         ) {
             if (depth > 8) {
+                report = {
+                    uint32_t(c.p - base),
+                    uint32_t(c.p - base),
+                    "AML nesting limit reached"
+                };
+
                 return Result::Unsupported;
             }
 
             while (c.remaining()) {
+                const auto* term = c.p;
+
+                const auto fail = [&](
+                    const char* reason,
+                    const uint8_t* operand
+                ) {
+                    report = {
+                        uint32_t(term - base),
+                        uint32_t(operand - base),
+                        reason
+                    };
+
+                    return Result::Unsupported;
+                };
+
                 uint8_t op;
 
                 if (!c.byte(op)) {
-                    return Result::Unsupported;
+                    return fail("Missing opcode", term);
                 }
 
-                Cursor body {};
+                Cursor body{};
 
                 bool s5;
                 bool root;
 
                 switch (op) {
 
-                    case 0x08: // Name
+                    case 0x08: { // Name
+                        const auto* operand = c.p;
 
-                        if (!name(c, s5, root)) {
-                            return Result::Unsupported;
+                        uint32_t key;
+
+                        if (!name(c, s5, root, &key)) {
+                            return fail(
+                                "Invalid NameString",
+                                operand
+                            );
                         }
+
+                        operand = c.p;
 
                         if (s5) {
-                            return sleep_package(c, out)
-                                ? Result::Found
-                                : Result::Unsupported;
+                            if (!sleep_package(c, out)) {
+                                return fail(
+                                    "Unsupported S5 package",
+                                    operand
+                                );
+                            }
+
+                            report = {
+                                uint32_t(term - base),
+                                uint32_t(operand - base),
+                                "Static S5 package"
+                            };
+
+                            return Result::Found;
                         }
 
-                        if (!skip_value(c)) {
-                            return Result::Unsupported;
+                        Cursor trial = c;
+
+                        uint64_t ignored;
+
+                        if (integer(trial, ignored)) {
+                            if (!names.add(key)) {
+                                return fail(
+                                    "Data name inventory full",
+                                    operand
+                                );
+                            }
+
+                            c = trial;
+
+                        } else if (!skip_value(c)) {
+                            return fail(
+                                "Unsupported Name initializer",
+                                operand
+                            );
                         }
 
                         break;
+                    }
 
-                    case 0x10: // Scope
+                    case 0x10: { // Scope
+                        const auto* operand = c.p;
 
-                        if (!package(c, body) ||
-                            !name(body, s5, root)) {
-
-                            return Result::Unsupported;
+                        if (!package(c, body)) {
+                            return fail(
+                                "Invalid Scope length",
+                                operand
+                            );
                         }
 
-                        // Descend only into the
-                        // explicitly named root scope.
+                        operand = body.p;
+
+                        if (!name(body, s5, root)) {
+                            return fail(
+                                "Invalid Scope name",
+                                operand
+                            );
+                        }
+
                         if (root) {
-                            const auto result =
-                                scan(body, out, depth + 1);
+                            const auto result = scan(
+                                body,
+                                out,
+                                depth + 1,
+                                base,
+                                report,
+                                names
+                            );
 
                             if (result != Result::NotFound) {
                                 return result;
@@ -389,64 +668,177 @@ namespace acpi {
                         }
 
                         break;
+                    }
 
                     case 0x14: // Method
 
                         if (!package(c, body)) {
-                            return Result::Unsupported;
+                            return fail(
+                                "Invalid Method length",
+                                term + 1
+                            );
                         }
 
                         break;
 
-                    case 0x06: // Alias
+                    case 0x06: { // Alias
+                        const auto* operand = c.p;
 
-                        if (!skip_name(c) ||
-                            !skip_name(c)) {
+                        if (!skip_name(c)) {
+                            return fail(
+                                "Invalid Alias source",
+                                operand
+                            );
+                        }
 
-                            return Result::Unsupported;
+                        operand = c.p;
+
+                        if (!skip_name(c)) {
+                            return fail(
+                                "Invalid Alias target",
+                                operand
+                            );
                         }
 
                         break;
+                    }
 
-                    case 0x15: // External
+                    case 0x15: { // External
+                        const auto* operand = c.p;
 
-                        if (!skip_name(c) ||
-                            !c.skip(2)) {
+                        if (!skip_name(c)) {
+                            return fail(
+                                "Invalid External name",
+                                operand
+                            );
+                        }
 
-                            return Result::Unsupported;
+                        operand = c.p;
+
+                        if (!c.skip(2)) {
+                            return fail(
+                                "Truncated External descriptor",
+                                operand
+                            );
                         }
 
                         break;
+                    }
+
+                    case 0xA0: { // If
+                        const auto* operand = c.p;
+
+                        if (!package(c, body)) {
+                            return fail(
+                                "Invalid If length",
+                                operand
+                            );
+                        }
+
+                        operand = body.p;
+
+                        uint64_t predicate;
+
+                        if (!integer(body, predicate)) {
+                            return fail(
+                                "Nonconstant If predicate",
+                                operand
+                            );
+                        }
+
+                        Cursor otherwise{};
+
+                        bool has_else = false;
+
+                        if (c.remaining() && *c.p == 0xA1) {
+                            ++c.p;
+
+                            operand = c.p;
+
+                            if (!package(c, otherwise)) {
+                                return fail(
+                                    "Invalid Else length",
+                                    operand
+                                );
+                            }
+
+                            has_else = true;
+                        }
+
+                        if (predicate || has_else) {
+                            const auto result = scan(
+                                predicate ? body : otherwise,
+                                out,
+                                depth + 1,
+                                base,
+                                report,
+                                names
+                            );
+
+                            if (result != Result::NotFound) {
+                                return result;
+                            }
+                        }
+
+                        break;
+                    }
 
                     case 0x5B: { // Extended opcode
-
                         uint8_t ext;
 
                         if (!c.byte(ext)) {
-                            return Result::Unsupported;
+                            return fail(
+                                "Missing extended opcode",
+                                c.p
+                            );
                         }
 
+                        const auto* operand = c.p;
+
                         switch (ext) {
+
                             case 0x81: // Field
+                            case 0x86: // IndexField
+                            case 0x87: // BankField
+
+                                if (!package(c, body)
+                                    || !field_names(
+                                        body,
+                                        ext,
+                                        names
+                                    )) {
+
+                                    return fail(
+                                        "Unsupported Field declaration",
+                                        operand
+                                    );
+                                }
+
+                                break;
+
                             case 0x82: // Device
                             case 0x83: // Processor
                             case 0x84: // PowerResource
                             case 0x85: // ThermalZone
-                            case 0x86: // IndexField
-                            case 0x87: // BankField
 
                                 if (!package(c, body)) {
-                                    return Result::Unsupported;
+                                    return fail(
+                                        "Invalid extended package length",
+                                        operand
+                                    );
                                 }
 
                                 break;
 
                             case 0x01: // Mutex
 
-                                if (!skip_name(c) ||
-                                    !c.skip(1)) {
+                                if (!skip_name(c)
+                                    || !c.skip(1)) {
 
-                                    return Result::Unsupported;
+                                    return fail(
+                                        "Invalid Mutex descriptor",
+                                        operand
+                                    );
                                 }
 
                                 break;
@@ -454,30 +846,51 @@ namespace acpi {
                             case 0x02: // Event
 
                                 if (!skip_name(c)) {
-                                    return Result::Unsupported;
+                                    return fail(
+                                        "Invalid Event name",
+                                        operand
+                                    );
                                 }
 
                                 break;
 
                             case 0x80: { // OperationRegion
 
-                                uint64_t ignored;
+                                if (!skip_name(c)
+                                    || !c.skip(1)) {
 
-                                // Only constant operands
-                                // are understood.
-                                if (!skip_name(c) ||
-                                    !c.skip(1) ||
-                                    !integer(c, ignored) ||
-                                    !integer(c, ignored)) {
+                                    return fail(
+                                        "Invalid OperationRegion header",
+                                        operand
+                                    );
+                                }
 
-                                    return Result::Unsupported;
+                                operand = c.p;
+
+                                if (!skip_integer_operand(c, names)) {
+                                    return fail(
+                                        "Unsupported OperationRegion offset operand",
+                                        operand
+                                    );
+                                }
+
+                                operand = c.p;
+
+                                if (!skip_integer_operand(c, names)) {
+                                    return fail(
+                                        "Unsupported OperationRegion length operand",
+                                        operand
+                                    );
                                 }
 
                                 break;
                             }
 
                             default:
-                                return Result::Unsupported;
+                                return fail(
+                                    "Unsupported extended opcode",
+                                    term + 1
+                                );
                         }
 
                         break;
@@ -487,29 +900,54 @@ namespace acpi {
                         break;
 
                     default:
-                        return Result::Unsupported;
+                        return fail(
+                            "Unsupported root-level opcode",
+                            term
+                        );
                 }
             }
 
             return Result::NotFound;
         }
 
-    }
+	}
 
     const char* read_s5(
         const Table& dsdt,
-        SleepTypes& out
+        SleepTypes& out,
+        SleepScanReport* report
     ) {
+        SleepScanReport local{};
+
+        if (report) {
+            *report = local;
+        }
+
         if (!dsdt.bytes || dsdt.length < 36) {
             return "Invalid DSDT";
         }
 
-        const Cursor aml {
+        const Cursor aml{
             dsdt.bytes + 36,
             dsdt.bytes + dsdt.length
         };
 
-        switch (scan(aml, out, 0)) {
+        DataNames names{};
+
+        const auto result = scan(
+            aml,
+            out,
+            0,
+            dsdt.bytes,
+            local,
+            names
+        );
+
+        if (report) {
+            *report = local;
+        }
+
+        switch (result) {
             case Result::Found:
                 return nullptr;
 
@@ -520,5 +958,7 @@ namespace acpi {
                 return "Unsupported AML before or inside S5";
         }
     }
+
+
 
 }

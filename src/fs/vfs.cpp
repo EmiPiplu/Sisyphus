@@ -283,7 +283,8 @@ namespace vfs {
             return Result::IsDirectory;
         }
 
-        if (node.info.type != Type::File
+        if ((node.info.type != Type::File
+             && node.info.type != Type::CharacterDevice)
             || !node.filesystem
             || (!buffer && count)) {
             return Result::IoError;
@@ -309,6 +310,49 @@ namespace vfs {
         const auto* fs = node.filesystem;
 
         const auto result = fs->operations->read(
+            fs->context,
+            node.info.id,
+            offset,
+            buffer,
+            count,
+            transferred
+        );
+
+        if (transferred > count) {
+            transferred = 0;
+            return Result::IoError;
+        }
+
+        return result;
+    }
+
+	Result write(
+        const Node& node,
+        uint64_t offset,
+        const void* buffer,
+        size_t count,
+        size_t& transferred
+    ) {
+        transferred = 0;
+
+        if (node.info.type == Type::Directory) {
+            return Result::IsDirectory;
+        }
+
+        if ((node.info.type != Type::File
+             && node.info.type != Type::CharacterDevice)
+            || !node.filesystem
+            || (!buffer && count)) {
+            return Result::IoError;
+        }
+
+        const auto* fs = node.filesystem;
+
+        if (!fs->operations->write) {
+            return Result::ReadOnly;
+        }
+
+        const auto result = fs->operations->write(
             fs->context,
             node.info.id,
             offset,
@@ -385,6 +429,12 @@ namespace vfs {
 
             case Result::IoError:
                 return "filesystem error";
+
+            case Result::ReadOnly:
+                return "read-only file or filesystem";
+
+            case Result::Unsupported:
+                return "operation not supported";
         }
 
         return "unknown error";

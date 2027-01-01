@@ -7,4 +7,7 @@ namespace kernel::shell {
     void command_pwd(const char* args);
     void command_cat(const char* args);
 
+    void command_readhex(const char* args);
+    void command_write(const char* args);
+
 }

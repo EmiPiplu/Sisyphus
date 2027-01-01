@@ -11,7 +11,8 @@ namespace vfs {
     enum class Type : uint8_t {
         Invalid,
         File,
-        Directory
+        Directory,
+        CharacterDevice
     };
 
     enum class Result : uint8_t {
@@ -21,7 +22,9 @@ namespace vfs {
         IsDirectory,
         InvalidPath,
         TooLong,
-        IoError
+        IoError,
+        ReadOnly,
+        Unsupported
     };
 
     struct NodeInfo {
@@ -62,6 +65,15 @@ namespace vfs {
             Visitor visitor,
             void* visitor_context
         );
+
+        Result (*write)(
+            const void* context,
+            uint64_t file,
+            uint64_t offset,
+            const void* buffer,
+            size_t count,
+            size_t& transferred
+        ) = nullptr;
     };
 
     struct Filesystem {
@@ -97,6 +109,14 @@ namespace vfs {
         const Node& node,
         uint64_t offset,
         void* buffer,
+        size_t count,
+        size_t& transferred
+    );
+
+	Result write(
+        const Node& node,
+        uint64_t offset,
+        const void* buffer,
         size_t count,
         size_t& transferred
     );

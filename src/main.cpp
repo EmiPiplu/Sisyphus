@@ -21,6 +21,7 @@
 #include <memory/dma.hpp>
 #include <drivers/usb/xhci/runtime.hpp>
 #include <fs/sysfs.hpp>
+#include <fs/devfs.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -131,6 +132,18 @@ void kernel_main(const void* boot_info) {
         KLog(
             LogLevel::Warn,
             "VFS: failed to mount /sys"
+        );
+    }
+
+	if (vfs::devfs::mount()) {
+        KLog(
+            LogLevel::Ok,
+            "VFS: mounted /dev"
+        );
+    } else {
+        KLog(
+            LogLevel::Warn,
+            "VFS: failed to mount /dev"
         );
     }
 

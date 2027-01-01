@@ -17,6 +17,26 @@ namespace vfs::virtualfs {
         size_t& length
     );
 
+    struct DeviceOperations {
+
+        Result (*read)(
+            const void* context,
+            uint64_t offset,
+            void* buffer,
+            size_t count,
+            size_t& transferred
+        ) = nullptr;
+
+        Result (*write)(
+            const void* context,
+            uint64_t offset,
+            const void* buffer,
+            size_t count,
+            size_t& transferred
+        ) = nullptr;
+
+    };
+
     class Tree {
     public:
 
@@ -38,6 +58,13 @@ namespace vfs::virtualfs {
             const void* context = nullptr
         );
 
+        bool device(
+            Id parent,
+            const char* name,
+            const DeviceOperations& ops,
+            const void* context = nullptr
+        );
+
         bool mount(const char* name);
 
     private:
@@ -50,6 +77,8 @@ namespace vfs::virtualfs {
             Type type = Type::Directory;
 
             Generator generate = nullptr;
+
+            DeviceOperations device{};
 
             const void* context = nullptr;
         };
@@ -85,6 +114,15 @@ namespace vfs::virtualfs {
             Id file,
             uint64_t offset,
             void* buffer,
+            size_t count,
+            size_t& transferred
+        );
+
+        static Result write(
+            const void* context,
+            Id file,
+            uint64_t offset,
+            const void* buffer,
             size_t count,
             size_t& transferred
         );

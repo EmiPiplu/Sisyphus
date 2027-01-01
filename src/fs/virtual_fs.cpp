@@ -96,6 +96,34 @@ namespace vfs::virtualfs {
         );
     }
 
+	bool Tree::device(
+        Id parent,
+        const char* name,
+        const DeviceOperations& ops,
+        const void* context
+    ) {
+        if (!ops.read && !ops.write) {
+            return false;
+        }
+
+        Id id{};
+
+        if (!add(
+                parent,
+                name,
+                Type::CharacterDevice,
+                nullptr,
+                context,
+                id
+            )) {
+            return false;
+        }
+
+        items_[id].device = ops;
+
+        return true;
+    }
+
     NodeInfo Tree::info(Id id) const {
         const auto type = items_[id].type;
 
@@ -103,7 +131,7 @@ namespace vfs::virtualfs {
             id,
             type,
             0,
-            type != Type::File
+            type == Type::Directory
         };
     }
 
@@ -157,7 +185,7 @@ namespace vfs::virtualfs {
 
         const auto& item = tree.items_[file];
 
-        if (item.type != Type::File) {
+        if (item.type == Type::Directory) {
             return Result::IsDirectory;
         }
 
@@ -165,7 +193,28 @@ namespace vfs::virtualfs {
             return Result::Ok;
         }
 
-        if (!buffer || !item.generate) {
+        if (!buffer) {
+            return Result::IoError;
+        }
+
+        // Character device.
+        if (item.type == Type::CharacterDevice) {
+            if (!item.device.read) {
+                return Result::Unsupported;
+            }
+
+            return item.device.read(
+                item.context,
+                offset,
+                buffer,
+                count,
+                transferred
+            );
+        }
+
+        // Generated regular file.
+        if (item.type != Type::File
+            || !item.generate) {
             return Result::IoError;
         }
 
@@ -214,6 +263,58 @@ namespace vfs::virtualfs {
         return Result::Ok;
     }
 
+	Result Tree::write(
+        const void* context,
+        Id file,
+        uint64_t offset,
+        const void* buffer,
+        size_t count,
+        size_t& transferred
+    ) {
+        transferred = 0;
+
+        const auto& tree =
+            *static_cast<const Tree*>(context);
+
+        if (file >= tree.used_) {
+            return Result::IoError;
+        }
+
+        const auto& item = tree.items_[file];
+
+        if (item.type == Type::Directory) {
+            return Result::IsDirectory;
+        }
+
+        if (item.type == Type::File) {
+            return Result::ReadOnly;
+        }
+
+        if (item.type != Type::CharacterDevice) {
+            return Result::IoError;
+        }
+
+        if (!item.device.write) {
+            return Result::Unsupported;
+        }
+
+        if (!count) {
+            return Result::Ok;
+        }
+
+        if (!buffer) {
+            return Result::IoError;
+        }
+
+        return item.device.write(
+            item.context,
+            offset,
+            buffer,
+            count,
+            transferred
+        );
+    }
+
     Result Tree::list(
         const void* context,
         Id directory,
@@ -258,7 +359,8 @@ namespace vfs::virtualfs {
         static constexpr Operations ops{
             lookup,
             read,
-            list
+            list,
+            write
         };
 
         filesystem_ = {

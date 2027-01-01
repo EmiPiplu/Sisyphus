@@ -10,6 +10,8 @@
 #include <drivers/firmware/acpi/tables.hpp>
 #include <drivers/firmware/acpi/sleep_types.hpp>
 #include <drivers/serial/serial.hpp>
+#include <arch/x86_64/cpu/percpu.hpp>
+#include <kernel/time/clocksource.hpp>
 
 #include <lib/printf.hpp>
 
@@ -92,6 +94,198 @@ namespace kernel::power {
             return true;
         }
 
+		const char* ensure_acpi_mode(
+            const acpi::Table& fadt,
+            uint16_t a,
+            uint16_t b,
+            uint16_t& current_a,
+            uint16_t& current_b
+        ) {
+            auto read_controls = [&]() {
+                current_a = x86_64::in16(a);
+                current_b = b ? x86_64::in16(b) : 0;
+
+                return current_a != UINT16_MAX &&
+                    current_b != UINT16_MAX;
+            };
+
+            if (!read_controls()) {
+                return "Invalid PM1 control read";
+            }
+
+            printf(
+                "ACPI: PM1a_CNT=%04x PM1b_CNT=%04x SCI_EN=%u\n",
+                unsigned(current_a),
+                unsigned(current_b),
+                unsigned(bool((current_a | current_b) & SCI_EN))
+            );
+
+            if ((current_a | current_b) & SCI_EN) {
+                return nullptr;
+            }
+
+            const uint32_t smi_cmd =
+                boot::read_u32(fadt.bytes + 48);
+
+            const uint8_t acpi_enable =
+                fadt.bytes[52];
+
+            if (!smi_cmd || smi_cmd > UINT16_MAX ||
+                !acpi_enable) {
+
+                return "No usable ACPI enable command";
+            }
+
+            if (x86_64::percpu::current()->index != 0) {
+                return "ACPI mode switch requires BSP";
+            }
+
+            if (!kernel::time::healthy()) {
+                return "ACPI mode switch requires healthy clock";
+            }
+
+            printf(
+                "ACPI: enabling via SMI_CMD=%04x value=%02x\n",
+                unsigned(smi_cmd),
+                unsigned(acpi_enable)
+            );
+
+            constexpr uint64_t TIMEOUT_NS = 3'000'000'000ull;
+            constexpr uint64_t MAX_POLLS = 10'000'000ull;
+
+            const uint64_t start =
+                kernel::time::monotonic_ns();
+
+            x86_64::out8(
+                uint16_t(smi_cmd),
+                acpi_enable
+            );
+
+            for (uint64_t i = 0; i < MAX_POLLS; ++i) {
+                if (!read_controls()) {
+                    return "Invalid PM1 control read after ACPI enable";
+                }
+
+                if ((current_a | current_b) & SCI_EN) {
+                    printf(
+                        "ACPI: mode enabled; PM1a_CNT=%04x PM1b_CNT=%04x\n",
+                        unsigned(current_a),
+                        unsigned(current_b)
+                    );
+
+                    return nullptr;
+                }
+
+                const uint64_t now =
+                    kernel::time::monotonic_ns();
+
+                if (!kernel::time::healthy()) {
+                    return "Clock failed while enabling ACPI";
+                }
+
+                if (now - start >= TIMEOUT_NS) {
+                    break;
+                }
+
+                asm volatile(
+                    "pause" ::: "memory"
+                );
+            }
+
+            printf(
+                "ACPI: final PM1a_CNT=%04x PM1b_CNT=%04x\n",
+                unsigned(current_a),
+                unsigned(current_b)
+            );
+
+            return "Firmware did not acknowledge ACPI enable";
+        }
+
+		void dump_aml(
+            const acpi::Table& dsdt,
+            uint32_t offset,
+            uint32_t count
+        ) {
+            if (offset >= dsdt.length) {
+                return;
+            }
+
+            const uint32_t remaining =
+                dsdt.length - offset;
+
+            if (count > remaining) {
+                count = remaining;
+            }
+
+            constexpr char hex[] =
+                "0123456789abcdef";
+
+            for (uint32_t i = 0; i < count;) {
+                const uint32_t start =
+                    offset + i;
+
+                char line[16 * 3 + 1]{};
+
+                unsigned pos = 0;
+
+                for (
+                    unsigned j = 0;
+                    j < 16 && i < count;
+                    ++j, ++i
+                ) {
+                    const uint8_t b =
+                        dsdt.bytes[offset + i];
+
+                    line[pos++] = hex[b >> 4];
+                    line[pos++] = hex[b & 15];
+                    line[pos++] = ' ';
+                }
+
+                printf(
+                    "  +%08x: %s\n",
+                    unsigned(start),
+                    line
+                );
+            }
+        }
+
+        void print_s5_report(
+            const acpi::Table& dsdt,
+            const acpi::SleepScanReport& report
+        ) {
+            if (!report.reason) {
+                return;
+            }
+
+            printf(
+                "AML: %s\n",
+                report.reason
+            );
+
+            printf(
+                "  Term DSDT+%08x; operand DSDT+%08x\n",
+                unsigned(report.term_offset),
+                unsigned(report.operand_offset)
+            );
+
+            dump_aml(
+                dsdt,
+                report.term_offset,
+                32
+            );
+
+            if (
+                report.operand_offset >= report.term_offset
+                && report.operand_offset - report.term_offset >= 32
+            ) {
+                dump_aml(
+                    dsdt,
+                    report.operand_offset,
+                    16
+                );
+            }
+        }
+
         // Irreversible terminal CPU stop.
         //
         // No ordinary kernel locks may be
@@ -128,6 +322,47 @@ namespace kernel::power {
             );
         }
 
+    }
+
+	void s5info() {
+        acpi::Table dsdt{};
+
+        if (!acpi::find_dsdt(dsdt)) {
+            printf("No validated DSDT\n");
+            return;
+        }
+
+        printf(
+            "DSDT: %u bytes\n",
+            unsigned(dsdt.length)
+        );
+
+        acpi::SleepTypes types{};
+        acpi::SleepScanReport report{};
+
+        const char* error = acpi::read_s5(
+            dsdt,
+            types,
+            &report
+        );
+
+        print_s5_report(
+            dsdt,
+            report
+        );
+
+        if (error) {
+            printf(
+                "S5 unavailable: %s\n",
+                error
+            );
+        } else {
+            printf(
+                "Static S5 types: %u/%u\n",
+                unsigned(types.a),
+                unsigned(types.b)
+            );
+        }
     }
 
     const char* reboot() {
@@ -222,23 +457,30 @@ namespace kernel::power {
             return "No validated DSDT";
         }
 
-        acpi::SleepTypes types {};
+        acpi::SleepTypes types{};
+        acpi::SleepScanReport report{};
 
         if (const char* err =
-                acpi::read_s5(dsdt, types)) {
+                acpi::read_s5(dsdt, types, &report)) {
+
+            print_s5_report(dsdt, report);
 
             return err;
         }
 
-        const uint16_t current_a =
-            x86_64::in16(a);
+        uint16_t current_a = 0;
+        uint16_t current_b = 0;
 
-        if (!(current_a & SCI_EN)) {
-            return "ACPI mode not enabled";
+        if (const char* err = ensure_acpi_mode(
+                fadt,
+                a,
+                b,
+                current_a,
+                current_b
+            )) {
+
+            return err;
         }
-
-        const uint16_t current_b =
-            b ? x86_64::in16(b) : 0;
 
         const uint16_t value_a =
             (current_a & ~(SLP_TYP_MASK | SLP_EN)) |
