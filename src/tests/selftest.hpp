@@ -33,4 +33,5 @@ namespace selftest {
 	void input();
 	void keyboard_layout();
 	bool start_input_demo();
+	void block_devices();
 }

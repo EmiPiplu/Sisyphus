@@ -12,7 +12,8 @@ namespace vfs {
         Invalid,
         File,
         Directory,
-        CharacterDevice
+        CharacterDevice,
+        BlockDevice
     };
 
     enum class Result : uint8_t {

@@ -3,6 +3,7 @@
 
 #include <lib/memory.hpp>
 #include <lib/printf.hpp>
+#include <storage/block.hpp>
 
 #include <kernel/sync/output_guard.hpp>
 
@@ -104,6 +105,40 @@ namespace vfs::devfs {
         // Device operation tables
         // ----------------------------------------
 
+		Result block_read(
+            const void* context,
+            uint64_t offset,
+            void* buffer,
+            size_t count,
+            size_t& transferred
+        ) {
+            transferred = 0;
+
+            const auto& device =
+                *static_cast<
+                    const storage::block::Device*
+                >(context);
+
+            if (storage::block::read_bytes(
+                    device,
+                    offset,
+                    buffer,
+                    count
+                ) != storage::block::Result::Ok) {
+
+                return Result::IoError;
+            }
+
+            transferred = count;
+
+            return Result::Ok;
+        }
+
+        constexpr vf::DeviceOperations block_ops{
+            block_read,
+            nullptr
+        };
+
         constexpr vf::DeviceOperations null_ops{
             null_read,
             discard_write
@@ -122,23 +157,38 @@ namespace vfs::devfs {
     }
 
     bool mount() {
-        return
-            tree.device(
-                vf::ROOT,
-                "null",
-                null_ops
-            )
-            && tree.device(
-                vf::ROOT,
-                "zero",
-                zero_ops
-            )
-            && tree.device(
-                vf::ROOT,
-                "console",
-                console_ops
-            )
-            && tree.mount("dev");
+        if (!tree.device(
+                vf::ROOT, "null", null_ops
+            ) ||
+            !tree.device(
+                vf::ROOT, "zero", zero_ops
+            ) ||
+            !tree.device(
+                vf::ROOT, "console", console_ops
+            )) {
+
+            return false;
+        }
+
+        namespace blk = storage::block;
+
+        for (size_t i = 0; i < blk::count(); ++i) {
+            const auto* device = blk::at(i);
+
+            if (!device ||
+                !tree.block_device(
+                    vf::ROOT,
+                    device->name,
+                    blk::size_bytes(*device),
+                    block_ops,
+                    device
+                )) {
+
+                return false;
+            }
+        }
+
+        return tree.mount("dev");
     }
 
 }

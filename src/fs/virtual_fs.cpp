@@ -124,14 +124,47 @@ namespace vfs::virtualfs {
         return true;
     }
 
+    bool Tree::block_device(
+        Id parent,
+        const char* name,
+        uint64_t size,
+        const DeviceOperations& ops,
+        const void* context
+    ) {
+        if (!size || !ops.read || ops.write) {
+            return false;
+        }
+
+        Id id{};
+
+        if (!add(
+                parent,
+                name,
+                Type::BlockDevice,
+                nullptr,
+                context,
+                id
+            )) {
+
+            return false;
+        }
+
+        items_[id].device = ops;
+        items_[id].size = size;
+
+        return true;
+    }
+
     NodeInfo Tree::info(Id id) const {
-        const auto type = items_[id].type;
+        const auto& item = items_[id];
 
         return {
             id,
-            type,
-            0,
-            type == Type::Directory
+            item.type,
+            item.size,
+
+            item.type == Type::Directory ||
+            item.type == Type::BlockDevice
         };
     }
 
@@ -198,7 +231,8 @@ namespace vfs::virtualfs {
         }
 
         // Character device.
-        if (item.type == Type::CharacterDevice) {
+        if (item.type == Type::CharacterDevice ||
+            item.type == Type::BlockDevice) {
             if (!item.device.read) {
                 return Result::Unsupported;
             }
@@ -286,7 +320,9 @@ namespace vfs::virtualfs {
             return Result::IsDirectory;
         }
 
-        if (item.type == Type::File) {
+        if (item.type == Type::File ||
+            item.type == Type::BlockDevice) {
+
             return Result::ReadOnly;
         }
 

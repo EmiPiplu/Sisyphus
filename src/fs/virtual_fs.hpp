@@ -65,6 +65,14 @@ namespace vfs::virtualfs {
             const void* context = nullptr
         );
 
+		bool block_device(
+            Id parent,
+            const char* name,
+            uint64_t size,
+            const DeviceOperations& ops,
+            const void* context
+        );
+
         bool mount(const char* name);
 
     private:
@@ -75,6 +83,8 @@ namespace vfs::virtualfs {
             Id parent = ROOT;
 
             Type type = Type::Directory;
+
+			uint64_t size = 0;
 
             Generator generate = nullptr;
 

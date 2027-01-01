@@ -21,4 +21,5 @@ namespace kernel::init {
 	void smp_startup();
 	void ap_preemption();
 	void usb(const boot::BootSnapshot& snapshot);
+	void nvme(const boot::BootSnapshot& snapshot);
 }

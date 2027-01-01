@@ -22,6 +22,7 @@
 #include <drivers/usb/xhci/runtime.hpp>
 #include <fs/sysfs.hpp>
 #include <fs/devfs.hpp>
+#include <storage/block.hpp>
 
 extern "C" [[noreturn]]
 void kernel_main(const void* boot_info) {
@@ -58,6 +59,7 @@ void kernel_main(const void* boot_info) {
 	memory::dma::initialise();
 
 	kernel::init::usb(snapshot);
+	kernel::init::nvme(snapshot);
 	kernel::init::smp_paging();
 
     if (!kernel::scheduler::initialise()) {
@@ -122,6 +124,12 @@ void kernel_main(const void* boot_info) {
 	if constexpr (config::RUN_LOG_DEMO) {
         selftest::log_demo();
     }
+
+	if constexpr (config::RUN_SELF_TESTS) {
+        selftest::block_devices();
+    }
+
+    storage::block::seal();
 
 	if (vfs::sysfs::mount()) {
         KLog(

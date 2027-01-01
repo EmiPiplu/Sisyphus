@@ -73,26 +73,41 @@ namespace kernel::shell {
             void*
         ) {
             if (entry.info.type == vfs::Type::Directory) {
-                printf(
-                    "  %s/\n",
-                    entry.name
-                );
+
+                printf("  %s/\n", entry.name);
 
             } else if (
-                entry.info.type == vfs::Type::CharacterDevice
+                entry.info.type ==
+                    vfs::Type::CharacterDevice
             ) {
+
                 printf(
                     "  %s (char device)\n",
                     entry.name
                 );
 
+            } else if (
+                entry.info.type ==
+                    vfs::Type::BlockDevice
+            ) {
+
+                printf(
+                    "  %s (block device, %llu bytes)\n",
+                    entry.name,
+                    static_cast<unsigned long long>(
+                        entry.info.size
+                    )
+                );
+
             } else if (!entry.info.size_known) {
+
                 printf(
                     "  %s (generated)\n",
                     entry.name
                 );
 
             } else {
+
                 printf(
                     "  %s (%llu bytes)\n",
                     entry.name,
@@ -104,8 +119,7 @@ namespace kernel::shell {
 
             return true;
         }
-
-    }
+	}
 
     void command_pwd(const char* args) {
         if (*args) {

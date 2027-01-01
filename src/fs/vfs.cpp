@@ -284,9 +284,9 @@ namespace vfs {
         }
 
         if ((node.info.type != Type::File
-             && node.info.type != Type::CharacterDevice)
-            || !node.filesystem
-            || (!buffer && count)) {
+             && node.info.type != Type::CharacterDevice
+             && node.info.type != Type::BlockDevice)
+            || !node.filesystem || (!buffer && count)) {
             return Result::IoError;
         }
 
@@ -340,9 +340,9 @@ namespace vfs {
         }
 
         if ((node.info.type != Type::File
-             && node.info.type != Type::CharacterDevice)
-            || !node.filesystem
-            || (!buffer && count)) {
+             && node.info.type != Type::CharacterDevice
+             && node.info.type != Type::BlockDevice)
+            || !node.filesystem || (!buffer && count)) {
             return Result::IoError;
         }
 
