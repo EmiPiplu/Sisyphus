@@ -59,6 +59,11 @@ void kernel_main(const void* boot_info) {
 	memory::dma::initialise();
 
 	kernel::init::usb(snapshot);
+
+	if constexpr (config::RUN_SELF_TESTS) {
+		selftest::block_devices();
+	}
+
 	kernel::init::nvme(snapshot);
 	kernel::init::smp_paging();
 
@@ -125,9 +130,6 @@ void kernel_main(const void* boot_info) {
         selftest::log_demo();
     }
 
-	if constexpr (config::RUN_SELF_TESTS) {
-        selftest::block_devices();
-    }
 
     storage::block::seal();
 

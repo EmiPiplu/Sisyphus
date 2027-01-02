@@ -10,6 +10,7 @@
 #include <drivers/storage/nvme/namespaces.hpp>
 #include <drivers/storage/nvme/queue_negotiation.hpp>
 #include <drivers/storage/nvme/io_queue.hpp>
+#include <drivers/storage/nvme/block_devices.hpp>
 
 namespace kernel::init {
 
@@ -66,6 +67,8 @@ namespace kernel::init {
 	    nv::discover_namespaces();
 		nv::negotiate_io_queues();
 		nv::create_io_queues(snapshot);
+		nv::initialise_io_reads();
+		nv::register_block_devices();
 
 
     }

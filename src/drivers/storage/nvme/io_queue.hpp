@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 #include <memory/dma.hpp>
 
 namespace boot {
@@ -44,7 +45,24 @@ namespace drivers::nvme {
 
         bool completion_created = false;
         bool submission_created = false;
+
+		memory::dma::Page read_buffer;
     };
+
+	inline constexpr size_t IO_READ_MAX_BYTES = 4096;
+
+	void initialise_io_reads();
+
+	bool read_blocks(
+		uint32_t controller_index,
+		uint32_t nsid,
+		uint64_t lba,
+		uint32_t block_count,
+		void* destination,
+		size_t destination_size
+	);
+
+	void test_read_lba0();
 
     void create_io_queues(
         const boot::BootSnapshot& snapshot

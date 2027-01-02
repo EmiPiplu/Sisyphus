@@ -6,7 +6,13 @@
 #include "identify.hpp"
 #include "queue_negotiation.hpp"
 #include "lifecycle.hpp"
+#include "namespaces.hpp"
 
+
+#include <kernel/sync/spinlock.hpp>
+#include <kernel/time/clocksource.hpp>
+#include <arch/x86_64/paging/tlb.hpp>
+#include <lib/memory.hpp>
 #include <arch/x86_64/paging/paging.hpp>
 #include <kernel/log/log.hpp>
 
@@ -31,6 +37,452 @@ namespace drivers::nvme {
     static constinit IoQueue queues[
         MAX_CONTROLLERS
     ] {};
+
+	static constinit kernel::sync::SpinLock
+		read_locks[MAX_CONTROLLERS] {};
+
+	static constexpr uint8_t NVM_READ_OPCODE = 0x02;
+
+	static constexpr uint64_t IO_READ_TIMEOUT_NS =
+		5'000'000'000ull;
+
+	class ReadQueueGuard {
+		kernel::sync::SpinLock& lock_;
+		bool acquired_;
+
+	public:
+		explicit ReadQueueGuard(
+			kernel::sync::SpinLock& lock
+		)
+			: lock_(lock),
+			acquired_(lock_.try_lock()) {
+		}
+
+		~ReadQueueGuard() {
+			if (acquired_) {
+				lock_.unlock();
+			}
+		}
+
+		bool acquired() const {
+			return acquired_;
+		}
+
+		ReadQueueGuard(const ReadQueueGuard&) = delete;
+
+		ReadQueueGuard& operator=(
+			const ReadQueueGuard&
+		) = delete;
+	};
+
+	void initialise_io_reads() {
+		uint32_t ready = 0;
+		uint32_t eligible = 0;
+
+		for (uint32_t i = 0; i < count(); ++i) {
+			IoQueue& queue = queues[i];
+
+			if (queue.state != IoQueueState::Ready) {
+				continue;
+			}
+
+			++eligible;
+
+			const auto* admin = admin_at(i);
+
+			if (!admin || !admin->dma.ready()) {
+				kernel::KLog(
+					kernel::LogLevel::Warn,
+					"NVMe %u: DMA device unavailable",
+					i
+				);
+
+				continue;
+			}
+
+			if (!queue.read_buffer.allocated()) {
+				if (!memory::dma::allocate_page(
+					queue.read_buffer,
+					admin->dma
+				)) {
+					kernel::KLog(
+						kernel::LogLevel::Warn,
+						"NVMe %u: read buffer allocation failed",
+						i
+					);
+
+					continue;
+				}
+			}
+
+			++ready;
+
+			kernel::KLog(
+				kernel::LogLevel::Ok,
+				"NVMe %u: read buffer ready; DMA=%016llx",
+				i,
+				static_cast<unsigned long long>(
+					queue.read_buffer.device_address()
+				)
+			);
+		}
+
+		kernel::KLog(
+			ready == eligible && ready != 0
+				? kernel::LogLevel::Ok
+				: kernel::LogLevel::Warn,
+			"NVMe read transport: %u/%u controllers ready",
+			ready,
+			eligible
+		);
+	}
+
+	static const NamespaceInfo* find_read_namespace(
+		uint32_t controller_index,
+		uint32_t nsid
+	) {
+		const auto* inventory =
+			namespace_inventory(controller_index);
+
+		if (!inventory || nsid == 0) {
+			return nullptr;
+		}
+
+		for (uint32_t i = 0; i < inventory->count; ++i) {
+			const auto& ns = inventory->entries[i];
+
+			if (ns.nsid == nsid && ns.identified) {
+				return &ns;
+			}
+		}
+
+		return nullptr;
+	}
+
+	static bool io_read_controller_healthy(
+		const Controller& controller
+	) {
+		const auto* csts =
+			reinterpret_cast<volatile const uint32_t*>(
+				controller.mmio_virtual + 0x1C
+			);
+
+		const uint32_t status = *csts;
+
+		const bool ready =
+			(status & (1u << 0)) != 0;
+
+		const bool fatal =
+			(status & (1u << 1)) != 0;
+
+		return ready && !fatal;
+	}
+
+	static bool quarantine_read_queue(
+		uint32_t controller_index,
+		IoQueue& queue,
+		const char* reason
+	) {
+		queue.state = IoQueueState::Quarantined;
+
+		kernel::KLog(
+			kernel::LogLevel::Error,
+			"NVMe %u: I/O queue quarantined: %s",
+			controller_index,
+			reason
+		);
+
+		return false;
+	}
+
+	bool read_blocks(
+		uint32_t controller_index,
+		uint32_t nsid,
+		uint64_t lba,
+		uint32_t block_count,
+		void* destination,
+		size_t destination_size
+	) {
+		if (controller_index >= count() ||
+			controller_index >= MAX_CONTROLLERS ||
+			!destination ||
+			block_count == 0) {
+			return false;
+		}
+
+		// Prevent shutdown while this request is active.
+		CommandGuard lifecycle;
+
+		if (!lifecycle.entered()) {
+			return false;
+		}
+
+		// Exclusive ownership of this controller's I/O queue.
+		ReadQueueGuard guard(
+			read_locks[controller_index]
+		);
+
+		if (!guard.acquired()) {
+			return false;
+		}
+
+		IoQueue& queue = queues[controller_index];
+
+		const auto* controller =
+			controller_at(controller_index);
+
+		if (!controller ||
+			queue.state != IoQueueState::Ready ||
+			queue.depth < 2 ||
+			!queue.read_buffer.allocated()) {
+			return false;
+		}
+
+		const auto* ns = find_read_namespace(
+			controller_index,
+			nsid
+		);
+
+		if (!ns ||
+			!ns->io_compatible ||
+			ns->block_size == 0 ||
+			ns->metadata_bytes != 0 ||
+			ns->protection_type != 0 ||
+			ns->extended_lba) {
+			return false;
+		}
+
+		// Validate the requested LBA range without overflow.
+		if (lba >= ns->block_count ||
+			static_cast<uint64_t>(block_count) >
+				ns->block_count - lba) {
+			return false;
+		}
+
+		// Single-page transfer restriction.
+		if (block_count >
+			IO_READ_MAX_BYTES / ns->block_size) {
+			return false;
+		}
+
+		const size_t bytes =
+			static_cast<size_t>(block_count) *
+			ns->block_size;
+
+		if (destination_size < bytes) {
+			return false;
+		}
+
+		if (!kernel::time::healthy()) {
+			return false;
+		}
+
+		if (!io_read_controller_healthy(*controller)) {
+			return quarantine_read_queue(
+				controller_index,
+				queue,
+				"Controller not ready"
+			);
+		}
+
+		// Only one outstanding request is supported.
+		if (queue.sq_head != queue.sq_tail) {
+			return quarantine_read_queue(
+				controller_index,
+				queue,
+				"Unexpected outstanding command"
+			);
+		}
+
+		const uint64_t dma_address =
+			queue.read_buffer.device_address();
+
+		if (dma_address == 0 ||
+			(dma_address & 0xFFFull) != 0) {
+			return false;
+		}
+
+		// Fill the transfer area with a recognisable value.
+		memset(
+			queue.read_buffer.data(),
+			0xA5,
+			bytes
+		);
+
+		auto* submissions =
+			static_cast<Submission*>(
+				queue.submission.data()
+			);
+
+		auto* completions =
+			static_cast<volatile Completion*>(
+				queue.completion.data()
+			);
+
+		auto* sq_doorbell =
+			reinterpret_cast<volatile uint32_t*>(
+				queue.sq_doorbell
+			);
+
+		auto* cq_doorbell =
+			reinterpret_cast<volatile uint32_t*>(
+				queue.cq_doorbell
+			);
+
+		const uint16_t cid = queue.next_cid++;
+
+		// Construct the NVM Read command.
+		Submission command {};
+
+		command.cdw0 =
+			NVM_READ_OPCODE |
+			(static_cast<uint32_t>(cid) << 16);
+
+		command.nsid = nsid;
+
+		command.prp1 = dma_address;
+		command.prp2 = 0;
+
+		command.cdw10 =
+			static_cast<uint32_t>(lba);
+
+		command.cdw11 =
+			static_cast<uint32_t>(lba >> 32);
+
+		command.cdw12 = block_count - 1u;
+
+		// Publish the command into the submission queue.
+		submissions[queue.sq_tail] = command;
+
+		const uint16_t next_tail =
+			static_cast<uint16_t>(
+				(queue.sq_tail + 1u) % queue.depth
+			);
+
+		queue.sq_tail = next_tail;
+
+		const uint64_t start =
+			kernel::time::monotonic_ns();
+
+		// Ensure the DMA-visible command is published
+		// before notifying the controller.
+		asm volatile("mfence" ::: "memory");
+
+		*sq_doorbell = queue.sq_tail;
+
+		// Wait for the corresponding completion.
+		for (;;) {
+			if (!io_read_controller_healthy(*controller)) {
+				return quarantine_read_queue(
+					controller_index,
+					queue,
+					"Controller failed during read"
+				);
+			}
+
+			volatile Completion& entry =
+				completions[queue.cq_head];
+
+			const uint16_t status = entry.status;
+
+			const bool phase =
+				(status & 1u) != 0;
+
+			if (phase == queue.cq_phase) {
+				// Acquire DMA-visible completion and data.
+				asm volatile("mfence" ::: "memory");
+
+				const uint16_t completed_cid =
+					entry.cid;
+
+				const uint16_t completed_sq =
+					entry.sq_id;
+
+				const uint16_t completed_head =
+					entry.sq_head;
+
+				if (completed_cid != cid ||
+					completed_sq != IO_QUEUE_ID ||
+					completed_head != next_tail) {
+					return quarantine_read_queue(
+						controller_index,
+						queue,
+						"Unexpected I/O completion"
+					);
+				}
+
+				queue.sq_head = completed_head;
+
+				++queue.cq_head;
+
+				if (queue.cq_head == queue.depth) {
+					queue.cq_head = 0;
+					queue.cq_phase = !queue.cq_phase;
+				}
+
+				// Return the consumed CQ entry to the SSD.
+				asm volatile("mfence" ::: "memory");
+
+				*cq_doorbell = queue.cq_head;
+
+				const uint8_t status_code =
+					static_cast<uint8_t>(
+						(status >> 1) & 0xFFu
+					);
+
+				const uint8_t status_type =
+					static_cast<uint8_t>(
+						(status >> 9) & 0x07u
+					);
+
+				if (status_code != 0 ||
+					status_type != 0) {
+					kernel::KLog(
+						kernel::LogLevel::Warn,
+						"NVMe %u: read failed SCT=%u SC=%02x",
+						controller_index,
+						static_cast<unsigned>(status_type),
+						static_cast<unsigned>(status_code)
+					);
+
+					return false;
+				}
+
+				// The command completed successfully.
+				// Copy from DMA memory into the caller's buffer.
+				memcpy(
+					destination,
+					queue.read_buffer.data(),
+					bytes
+				);
+
+				return true;
+			}
+
+			const uint64_t now =
+				kernel::time::monotonic_ns();
+
+			if (!kernel::time::healthy()) {
+				return quarantine_read_queue(
+					controller_index,
+					queue,
+					"Clocksource failure during read"
+				);
+			}
+
+			if (now - start >= IO_READ_TIMEOUT_NS) {
+				return quarantine_read_queue(
+					controller_index,
+					queue,
+					"I/O read timed out"
+				);
+			}
+
+			x86_64::tlb::poll_pending();
+
+			asm volatile("pause" ::: "memory");
+		}
+	}
 
     static bool map_io_doorbell(
         const boot::BootSnapshot& snapshot,
@@ -572,5 +1024,115 @@ namespace drivers::nvme {
 
         return &queues[index];
     }
+
+	void test_read_lba0() {
+		static uint8_t buffer[IO_READ_MAX_BYTES] {};
+
+		static constexpr char test_marker[] =
+			"SISYPHUS-NVME-READ-TEST";
+
+		for (uint32_t i = 0; i < count(); ++i) {
+			const auto* inventory =
+				namespace_inventory(i);
+
+			if (!inventory ||
+				queues[i].state != IoQueueState::Ready ||
+				!queues[i].read_buffer.allocated()) {
+				continue;
+			}
+
+			for (uint32_t n = 0;
+				n < inventory->count;
+				++n) {
+				const auto& ns =
+					inventory->entries[n];
+
+				if (!ns.identified ||
+					!ns.io_compatible ||
+					ns.block_size == 0 ||
+					ns.block_size > sizeof(buffer)) {
+					continue;
+				}
+
+				memset(buffer, 0xCC, sizeof(buffer));
+
+				kernel::KLog(
+					kernel::LogLevel::Info,
+					"NVMe %u NSID=%u: reading LBA 0",
+					i,
+					ns.nsid
+				);
+
+				if (!read_blocks(
+					i,
+					ns.nsid,
+					0,
+					1,
+					buffer,
+					sizeof(buffer)
+				)) {
+					kernel::KLog(
+						kernel::LogLevel::Warn,
+						"NVMe %u NSID=%u: LBA 0 read failed",
+						i,
+						ns.nsid
+					);
+
+					continue;
+				}
+
+				kernel::KLog(
+					kernel::LogLevel::Ok,
+					"NVMe %u NSID=%u: read %u bytes from LBA 0",
+					i,
+					ns.nsid,
+					static_cast<unsigned>(ns.block_size)
+				);
+
+				uint32_t nonzero = 0;
+
+				for (uint32_t b = 0;
+					b < ns.block_size;
+					++b) {
+					if (buffer[b] != 0) {
+						++nonzero;
+					}
+				}
+
+				kernel::KLog(
+					kernel::LogLevel::Info,
+					"  Nonzero bytes: %u/%u",
+					nonzero,
+					static_cast<unsigned>(ns.block_size)
+				);
+
+				if (ns.block_size >= 512) {
+					const bool signature =
+						buffer[510] == 0x55 &&
+						buffer[511] == 0xAA;
+
+					kernel::KLog(
+						kernel::LogLevel::Info,
+						"  MBR signature: %s",
+						signature
+							? "Present"
+							: "Absent"
+					);
+				}
+
+				if (ns.block_size >= sizeof(test_marker) - 1 &&
+					memcmp(
+						buffer,
+						test_marker,
+						sizeof(test_marker) - 1
+					) == 0) {
+					kernel::KLog(
+						kernel::LogLevel::Ok,
+						"  NVMe test image marker verified"
+					);
+				}
+			}
+		}
+	}
 
 }
