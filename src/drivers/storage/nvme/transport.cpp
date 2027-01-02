@@ -5,6 +5,7 @@
 #include <kernel/log/log.hpp>
 #include <kernel/time/clocksource.hpp>
 #include "io_queue.hpp"
+#include "lifecycle.hpp"
 
 namespace drivers::nvme {
     namespace {
@@ -287,38 +288,48 @@ namespace drivers::nvme {
 					command.cdw10 == 0x07 &&
 					command.cdw11 == 0;
 			
-			    // Create I/O Completion Queue
-				// Create I/O Submission Queue
-				case 0x05:
-				case 0x01: {
-					const uint32_t qid =
-						command.cdw10 & 0xFFFFu;
+			// Create I/O Completion Queue
+			// Create I/O Submission Queue
+			case 0x05:
+			case 0x01: {
+				const uint32_t qid =
+					command.cdw10 & 0xFFFFu;
 
-					const uint32_t depth =
-						(command.cdw10 >> 16) + 1u;
+				const uint32_t depth =
+					(command.cdw10 >> 16) + 1u;
 
-					if (command.nsid != 0 ||
-						command.prp1 == 0 ||
-						(command.prp1 & 0xFFFu) != 0 ||
-						command.prp2 != 0 ||
-						qid != IO_QUEUE_ID ||
-						depth < 2 ||
-						depth > IO_QUEUE_MAX_DEPTH) {
-						return false;
-					}
-
-					if (command.cdw0 == 0x05) {
-						// Physically contiguous.
-						// Interrupts disabled.
-						// Interrupt vector zero.
-						return command.cdw11 == 1u;
-					}
-
-					// Physically contiguous SQ.
-					// Associated with completion queue 1.
-					return command.cdw11 ==
-						((uint32_t(IO_QUEUE_ID) << 16) | 1u);
+				if (command.nsid != 0 ||
+					command.prp1 == 0 ||
+					(command.prp1 & 0xFFFu) != 0 ||
+					command.prp2 != 0 ||
+					qid != IO_QUEUE_ID ||
+					depth < 2 ||
+					depth > IO_QUEUE_MAX_DEPTH) {
+					return false;
 				}
+
+				if (command.cdw0 == 0x05) {
+					// Physically contiguous.
+					// Interrupts disabled.
+					// Interrupt vector zero.
+					return command.cdw11 == 1u;
+				}
+
+				// Physically contiguous SQ.
+				// Associated with completion queue 1.
+				return command.cdw11 ==
+					((uint32_t(IO_QUEUE_ID) << 16) | 1u);
+			}
+
+			// Delete I/O Submission Queue
+			// Delete I/O Completion Queue
+			case 0x00:
+			case 0x04:
+				return command.nsid == 0 &&
+					command.prp1 == 0 &&
+					command.prp2 == 0 &&
+					command.cdw10 == IO_QUEUE_ID &&
+					command.cdw11 == 0;
 
 
 			default:
@@ -427,11 +438,11 @@ namespace drivers::nvme {
 		return !admin_command_allowed(command);
 	}(), "Unsupported features must be rejected");
 
-    bool submit_admin(
-        uint32_t index,
-        Submission command,
-        Completion& out
-    ) {
+	static bool submit_admin_internal(
+		uint32_t index,
+		Submission command,
+		Completion& out
+	) {
         out = {};
 
         const auto* c = controller_at(index);
@@ -608,5 +619,51 @@ namespace drivers::nvme {
             asm volatile("pause");
         }
     }
+
+	bool submit_admin(
+		uint32_t index,
+		Submission command,
+		Completion& out
+	) {
+		CommandGuard guard;
+
+		if (!guard.entered()) {
+			return false;
+		}
+
+		// Queue deletion belongs exclusively
+		// to the shutdown path.
+		if (command.cdw0 == 0x00 ||
+			command.cdw0 == 0x04) {
+			return false;
+		}
+
+		return submit_admin_internal(
+			index,
+			command,
+			out
+		);
+	}
+
+	bool submit_admin_teardown(
+		uint32_t index,
+		Submission command,
+		Completion& out
+	) {
+		if (!shutdown_admin_allowed()) {
+			return false;
+		}
+
+		if (command.cdw0 != 0x00 &&
+			command.cdw0 != 0x04) {
+			return false;
+		}
+
+		return submit_admin_internal(
+			index,
+			command,
+			out
+		);
+	}
 
 }

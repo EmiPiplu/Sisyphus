@@ -21,6 +21,7 @@ namespace drivers::nvme {
         uint8_t cqes = 0;
 
         uint32_t nn = 0;
+		uint32_t rtd3e_us = 0;
     };
 
     void identify_controllers(

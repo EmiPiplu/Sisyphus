@@ -12,6 +12,7 @@
 #include <drivers/serial/serial.hpp>
 #include <arch/x86_64/cpu/percpu.hpp>
 #include <kernel/time/clocksource.hpp>
+#include <drivers/storage/nvme/lifecycle.hpp>
 
 #include <lib/printf.hpp>
 
@@ -286,6 +287,23 @@ namespace kernel::power {
             }
         }
 
+		bool prepare_devices_for_power_transition() {
+			printf("Shutting down NVMe controllers...\n");
+
+			if (!drivers::nvme::shutdown_all()) {
+				printf(
+					"NVMe shutdown failed. "
+					"Power transition cancelled.\n"
+				);
+
+				return false;
+			}
+
+			printf("NVMe shutdown complete.\n");
+
+			return true;
+		}
+
         // Irreversible terminal CPU stop.
         //
         // No ordinary kernel locks may be
@@ -402,6 +420,10 @@ namespace kernel::power {
             unsigned(value)
         );
 
+		if (!prepare_devices_for_power_transition()) {
+			return "NVMe controller shutdown failed";
+		}
+
         printf(
             "Stopping processors and rebooting...\n"
         );
@@ -497,6 +519,10 @@ namespace kernel::power {
             unsigned(types.a),
             unsigned(types.b)
         );
+
+		if (!prepare_devices_for_power_transition()) {
+			return "NVMe controller shutdown failed";
+		}
 
         printf(
             "Stopping processors and powering off...\n"

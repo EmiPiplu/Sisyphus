@@ -139,6 +139,7 @@ namespace drivers::nvme {
 
             id.mdts = data[77];
             id.controller_id = le16(data + 78);
+			id.rtd3e_us = le32(data + 88);
 
             id.sqes = data[512];
             id.cqes = data[513];

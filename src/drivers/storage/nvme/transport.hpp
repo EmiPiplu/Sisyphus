@@ -72,4 +72,10 @@ namespace drivers::nvme {
         Completion& out
     );
 
+	bool submit_admin_teardown(
+		uint32_t index,
+		Submission command,
+		Completion& out
+	);
+
 }

@@ -12,13 +12,15 @@ namespace drivers::nvme {
     inline constexpr uint16_t IO_QUEUE_ID = 1;
     inline constexpr uint16_t IO_QUEUE_MAX_DEPTH = 64;
 
-    enum class IoQueueState : uint8_t {
-        NotAttempted,
-        Preparing,
-        Failed,
-        Quarantined,
-        Ready
-    };
+	enum class IoQueueState : uint8_t {
+		NotAttempted,
+		Preparing,
+		Failed,
+		Quarantined,
+		Ready,
+		Stopping,
+		Stopped
+	};
 
     struct IoQueue {
         IoQueueState state =
@@ -49,5 +51,7 @@ namespace drivers::nvme {
     );
 
     const IoQueue* io_queue_at(uint32_t index);
+
+	bool delete_io_queues(uint32_t index);
 
 }

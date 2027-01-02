@@ -5,6 +5,7 @@
 #include "transport.hpp"
 #include "identify.hpp"
 #include "queue_negotiation.hpp"
+#include "lifecycle.hpp"
 
 #include <arch/x86_64/paging/paging.hpp>
 #include <kernel/log/log.hpp>
@@ -436,6 +437,132 @@ namespace drivers::nvme {
             eligible
         );
     }
+
+	static bool delete_queue(
+		uint32_t index,
+		uint32_t opcode
+	) {
+		Submission command {};
+
+		command.cdw0 = opcode;
+		command.cdw10 = IO_QUEUE_ID;
+
+		Completion completion {};
+
+		if (!submit_admin_teardown(
+				index,
+				command,
+				completion
+			)) {
+			kernel::KLog(
+				kernel::LogLevel::Error,
+				"NVMe %u: queue deletion transport failed",
+				index
+			);
+
+			return false;
+		}
+
+		if (!completion.success()) {
+			kernel::KLog(
+				kernel::LogLevel::Error,
+				"NVMe %u: queue deletion rejected; "
+				"SCT=%u SC=%u",
+				index,
+				static_cast<unsigned>(
+					completion.status_type()
+				),
+				static_cast<unsigned>(
+					completion.status_code()
+				)
+			);
+
+			return false;
+		}
+
+		return true;
+	}
+
+	bool delete_io_queues(uint32_t index) {
+		if (index >= count() ||
+			index >= MAX_CONTROLLERS ||
+			!shutdown_admin_allowed()) {
+
+			return false;
+		}
+
+		IoQueue& queue = queues[index];
+
+		if (queue.state == IoQueueState::NotAttempted ||
+			queue.state == IoQueueState::Failed ||
+			queue.state == IoQueueState::Stopped) {
+
+			return true;
+		}
+
+		if (queue.state != IoQueueState::Ready) {
+			kernel::KLog(
+				kernel::LogLevel::Error,
+				"NVMe %u: I/O queue ownership uncertain",
+				index
+			);
+
+			return false;
+		}
+
+		if (queue.sq_head != queue.sq_tail) {
+			kernel::KLog(
+				kernel::LogLevel::Error,
+				"NVMe %u: outstanding I/O submissions",
+				index
+			);
+
+			return false;
+		}
+
+		queue.state = IoQueueState::Stopping;
+
+		// Delete the submission queue first.
+		if (queue.submission_created) {
+			if (!delete_queue(index, 0x00)) {
+				queue.state = IoQueueState::Quarantined;
+
+				return false;
+			}
+
+			queue.submission_created = false;
+
+			kernel::KLog(
+				kernel::LogLevel::Ok,
+				"NVMe %u: I/O SQ %u deleted",
+				index,
+				static_cast<unsigned>(IO_QUEUE_ID)
+			);
+		}
+
+		// The completion queue is no longer
+		// associated with an active submission queue.
+		if (queue.completion_created) {
+			if (!delete_queue(index, 0x04)) {
+				queue.state = IoQueueState::Quarantined;
+
+				return false;
+			}
+
+			queue.completion_created = false;
+
+			kernel::KLog(
+				kernel::LogLevel::Ok,
+				"NVMe %u: I/O CQ %u deleted",
+				index,
+				static_cast<unsigned>(IO_QUEUE_ID)
+			);
+		}
+
+		queue.state = IoQueueState::Stopped;
+
+		return true;
+	}
 
     const IoQueue* io_queue_at(uint32_t index) {
         if (index >= count() ||
