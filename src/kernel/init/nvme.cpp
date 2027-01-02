@@ -1,16 +1,15 @@
 #include "init.hpp"
 
+#include <config.hpp>
 #include <drivers/pci/pci.hpp>
 #include <drivers/storage/nvme/controller.hpp>
+#include <drivers/storage/nvme/admin.hpp>
 #include <drivers/iommu/iommu.hpp>
-
 #include <kernel/log/log.hpp>
 
 namespace kernel::init {
 
-    void nvme(
-        const boot::BootSnapshot& snapshot
-    ) {
+    void nvme(const boot::BootSnapshot& snapshot) {
         if (!drivers::pci::initialise()) {
             KLog(
                 LogLevel::Warn,
@@ -22,8 +21,7 @@ namespace kernel::init {
 
         namespace nv = drivers::nvme;
 
-        const auto report =
-            nv::discover(snapshot);
+        const auto report = nv::discover(snapshot);
 
         if (!report.found) {
             KLog(
@@ -38,19 +36,14 @@ namespace kernel::init {
             report.inspected == report.found
                 ? LogLevel::Ok
                 : LogLevel::Warn,
-
             "NVMe discovery: %u/%u controllers inspected (read-only)",
-
             unsigned(report.inspected),
             unsigned(report.found)
         );
 
         for (uint32_t i = 0; i < nv::count(); ++i) {
-            const auto* c =
-                nv::controller_at(i);
-
-            const auto& a =
-                c->function.address;
+            const auto* c = nv::controller_at(i);
+            const auto& a = c->function.address;
 
             const uint16_t rid = uint16_t(
                 (uint16_t(a.bus) << 8) |
@@ -63,6 +56,9 @@ namespace kernel::init {
                 rid
             );
         }
+
+        nv::initialise_admin_queues();
+        
     }
 
 }
