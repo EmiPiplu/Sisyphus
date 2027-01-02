@@ -6,6 +6,7 @@
 #include <drivers/storage/nvme/admin.hpp>
 #include <drivers/iommu/iommu.hpp>
 #include <kernel/log/log.hpp>
+#include <drivers/storage/nvme/identify.hpp>
 
 namespace kernel::init {
 
@@ -58,7 +59,8 @@ namespace kernel::init {
         }
 
         nv::initialise_admin_queues();
-        
+ 	    nv::identify_controllers(snapshot);
+
     }
 
 }

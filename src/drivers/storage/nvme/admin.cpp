@@ -348,15 +348,15 @@ namespace drivers::nvme {
 
     }
 
-    const AdminQueue* admin_at(uint32_t index) {
-        if (index >= count() ||
-            index >= MAX_CONTROLLERS) {
+	AdminQueue* admin_at(uint32_t index) {
+		if (index >= count() ||
+			index >= MAX_CONTROLLERS) {
 
-            return nullptr;
-        }
+			return nullptr;
+		}
 
-        return &queues[index];
-    }
+		return &queues[index];
+	}
 
     void initialise_admin_queues() {
         const uint32_t total = count();
