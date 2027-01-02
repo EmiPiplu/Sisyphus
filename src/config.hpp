@@ -14,7 +14,7 @@ namespace config {
 	inline constexpr bool PS2_USE_INTERRUPTS = true;
 
 	// Only enable in a trusted QEMU development build.
-    inline constexpr bool QEMU_AMDVI_FIXED_MMIO = false;
+    inline constexpr bool QEMU_AMDVI_FIXED_MMIO = true;
 	
 	
 	

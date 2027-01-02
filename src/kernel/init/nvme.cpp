@@ -7,6 +7,9 @@
 #include <drivers/iommu/iommu.hpp>
 #include <kernel/log/log.hpp>
 #include <drivers/storage/nvme/identify.hpp>
+#include <drivers/storage/nvme/namespaces.hpp>
+#include <drivers/storage/nvme/queue_negotiation.hpp>
+#include <drivers/storage/nvme/io_queue.hpp>
 
 namespace kernel::init {
 
@@ -60,6 +63,10 @@ namespace kernel::init {
 
         nv::initialise_admin_queues();
  	    nv::identify_controllers(snapshot);
+	    nv::discover_namespaces();
+		nv::negotiate_io_queues();
+		nv::create_io_queues(snapshot);
+
 
     }
 

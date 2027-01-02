@@ -4,6 +4,7 @@
 #include <arch/x86_64/paging/paging.hpp>
 #include <kernel/log/log.hpp>
 #include <kernel/time/clocksource.hpp>
+#include "io_queue.hpp"
 
 namespace drivers::nvme {
     namespace {
@@ -229,6 +230,203 @@ namespace drivers::nvme {
         return true;
     }
 
+	static constexpr bool admin_command_allowed(
+		const Submission& command
+	) {
+		// No fused operations, alternate pointer types,
+		// or caller-supplied command identifiers.
+		if (command.cdw0 & 0xFFFFFF00u) {
+			return false;
+		}
+
+		// Fields unused by our supported commands.
+		if (command.reserved != 0 ||
+			command.mptr != 0 ||
+			command.cdw12 != 0 ||
+			command.cdw13 != 0 ||
+			command.cdw14 != 0 ||
+			command.cdw15 != 0) {
+			return false;
+		}
+
+		switch (command.cdw0) {
+			// Identify
+			case 0x06:
+				if (command.prp1 == 0 ||
+					(command.prp1 & 0xFFFu) != 0 ||
+					command.prp2 != 0 ||
+					command.cdw11 != 0) {
+					return false;
+				}
+
+				switch (command.cdw10) {
+					// Identify Namespace
+					case 0x00:
+						return command.nsid != 0 &&
+							command.nsid != 0xFFFFFFFFu;
+
+					// Identify Controller
+					case 0x01:
+						return command.nsid == 0;
+
+					// Active Namespace ID List
+					case 0x02:
+						return command.nsid < 0xFFFFFFFEu;
+
+					default:
+						return false;
+				}
+
+			// Set Features
+			case 0x09:
+				// Only permit Number of Queues,
+				// requesting one SQ and one CQ.
+				return command.nsid == 0 &&
+					command.prp1 == 0 &&
+					command.prp2 == 0 &&
+					command.cdw10 == 0x07 &&
+					command.cdw11 == 0;
+			
+			    // Create I/O Completion Queue
+				// Create I/O Submission Queue
+				case 0x05:
+				case 0x01: {
+					const uint32_t qid =
+						command.cdw10 & 0xFFFFu;
+
+					const uint32_t depth =
+						(command.cdw10 >> 16) + 1u;
+
+					if (command.nsid != 0 ||
+						command.prp1 == 0 ||
+						(command.prp1 & 0xFFFu) != 0 ||
+						command.prp2 != 0 ||
+						qid != IO_QUEUE_ID ||
+						depth < 2 ||
+						depth > IO_QUEUE_MAX_DEPTH) {
+						return false;
+					}
+
+					if (command.cdw0 == 0x05) {
+						// Physically contiguous.
+						// Interrupts disabled.
+						// Interrupt vector zero.
+						return command.cdw11 == 1u;
+					}
+
+					// Physically contiguous SQ.
+					// Associated with completion queue 1.
+					return command.cdw11 ==
+						((uint32_t(IO_QUEUE_ID) << 16) | 1u);
+				}
+
+
+			default:
+				return false;
+		}
+	}
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x05;
+		command.prp1 = 0x1000;
+
+		command.cdw10 =
+			((uint32_t(IO_QUEUE_MAX_DEPTH) - 1) << 16) |
+			IO_QUEUE_ID;
+
+		command.cdw11 = 1;
+
+		return admin_command_allowed(command);
+	}(), "Create I/O CQ must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x01;
+		command.prp1 = 0x1000;
+
+		command.cdw10 =
+			((uint32_t(IO_QUEUE_MAX_DEPTH) - 1) << 16) |
+			IO_QUEUE_ID;
+
+		command.cdw11 =
+			(uint32_t(IO_QUEUE_ID) << 16) | 1u;
+
+		return admin_command_allowed(command);
+	}(), "Create I/O SQ must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x05;
+		command.prp1 = 0x1000;
+		command.cdw10 = (63u << 16) | 1u;
+
+		// Attempt to enable interrupts.
+		command.cdw11 = 3;
+
+		return !admin_command_allowed(command);
+	}(), "Interrupt-enabled CQ must be rejected");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x06;
+		command.cdw10 = 0x01;
+		command.prp1 = 0x1000;
+
+		return admin_command_allowed(command);
+	}(), "Identify Controller must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x06;
+		command.cdw10 = 0x00;
+		command.nsid = 1;
+		command.prp1 = 0x1000;
+
+		return admin_command_allowed(command);
+	}(), "Identify Namespace must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x06;
+		command.cdw10 = 0x02;
+		command.prp1 = 0x1000;
+
+		return admin_command_allowed(command);
+	}(), "Active Namespace List must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x09;
+		command.cdw10 = 0x07;
+
+		return admin_command_allowed(command);
+	}(), "Number of Queues must be permitted");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0xFF;
+
+		return !admin_command_allowed(command);
+	}(), "Unsupported commands must be rejected");
+
+	static_assert([] {
+		Submission command {};
+
+		command.cdw0 = 0x09;
+		command.cdw10 = 0x06;
+
+		return !admin_command_allowed(command);
+	}(), "Unsupported features must be rejected");
+
     bool submit_admin(
         uint32_t index,
         Submission command,
@@ -249,6 +447,19 @@ namespace drivers::nvme {
 
             return false;
         }
+
+		if (!admin_command_allowed(command)) {
+			kernel::KLog(
+				kernel::LogLevel::Error,
+				"NVMe %u: rejected admin command "
+				"CDW0=%08x CDW10=%08x",
+				index,
+				command.cdw0,
+				command.cdw10
+			);
+
+			return false;
+		}
 
         if (!running(*c) ||
             q->depth < 2 ||
